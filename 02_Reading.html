@@ -169,6 +169,7 @@
 
       ws.onmessage = (event) => {
         const msg = JSON.parse(event.data);
+        console.log('WS MSG:', msg);
 
         if (msg.setupComplete) {
           addMsg('sys', '또또와 실시간 음성 연결이 시작됐어요!');
@@ -250,31 +251,40 @@
 
     async function toggleMic() {
       if (state.micOn) return stopMic();
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-      state.micStream = stream;
-      const ctx = state.audioCtx;
-      const source = ctx.createMediaStreamSource(stream);
-      const proc = ctx.createScriptProcessor(4096, 1, 1);
+      try {
+        await state.audioCtx.resume();
+        const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+        state.micStream = stream;
+        const ctx = state.audioCtx;
+        const source = ctx.createMediaStreamSource(stream);
+        const proc = ctx.createScriptProcessor(4096, 1, 1);
 
-      proc.onaudioprocess = (e) => {
-        if (!state.ws || state.ws.readyState !== 1) return;
-        const input = e.inputBuffer.getChannelData(0);
-        const pcm16 = downsampleTo16k(input, ctx.sampleRate);
-        state.ws.send(JSON.stringify({
-          realtimeInput: {
-            audio: {
-              data: bytesToBase64(new Uint8Array(pcm16.buffer)),
-              mimeType: 'audio/pcm;rate=16000'
+        let sentCount = 0;
+        proc.onaudioprocess = (e) => {
+          if (!state.ws || state.ws.readyState !== 1) return;
+          const input = e.inputBuffer.getChannelData(0);
+          const pcm16 = downsampleTo16k(input, ctx.sampleRate);
+          state.ws.send(JSON.stringify({
+            realtimeInput: {
+              mediaChunks: [{
+                mimeType: 'audio/pcm;rate=16000',
+                data: bytesToBase64(new Uint8Array(pcm16.buffer))
+              }]
             }
-          }
-        }));
-      };
+          }));
+          sentCount += 1;
+          if (sentCount % 10 === 0) setStatus(`음성 전송 중(${sentCount})`);
+        };
 
-      source.connect(proc);
-      proc.connect(ctx.destination);
-      state.micProcessor = proc;
-      state.micOn = true;
-      $('btnMic').textContent = '🔇 마이크 끄기';
+        source.connect(proc);
+        proc.connect(ctx.destination);
+        state.micProcessor = proc;
+        state.micOn = true;
+        $('btnMic').textContent = '🔇 마이크 끄기';
+        addMsg('sys', '마이크가 켜졌어요. 편하게 말해 보세요!');
+      } catch (err) {
+        addMsg('sys', `마이크 오류: ${err.message}`);
+      }
     }
 
     function stopMic() {
