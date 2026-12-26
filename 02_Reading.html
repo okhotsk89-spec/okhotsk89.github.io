@@ -109,6 +109,21 @@
       $('status').textContent = `${base}턴 ${state.turnCount}${vol}`;
     }
 
+    async function unlockAudio() {
+      state.audioCtx = state.audioCtx || new (window.AudioContext || window.webkitAudioContext)();
+      if (state.audioCtx.state === 'suspended') {
+        await state.audioCtx.resume();
+      }
+      // 모바일 첫 PCM 드롭 방지용 무음 웜업
+      const silentLen = Math.max(1, Math.floor(state.audioCtx.sampleRate * 0.05));
+      const silent = state.audioCtx.createBuffer(1, silentLen, state.audioCtx.sampleRate);
+      const src = state.audioCtx.createBufferSource();
+      src.buffer = silent;
+      src.connect(state.audioCtx.destination);
+      src.start();
+      state.nextPlayTime = state.audioCtx.currentTime + 0.06;
+    }
+
     async function loadLastFocus() {
       const url = $('gasUrl').value.trim();
       if (!url) return;
@@ -159,10 +174,9 @@
       const apiKey = $('apiKey').value.trim();
       if (!apiKey) return alert('설정에서 Gemini API Key를 입력해 주세요.');
 
+      // 사용자 제스처 직후 오디오 먼저 언락 (모바일 첫 인사 무음 방지)
+      await unlockAudio();
       await loadLastFocus();
-      state.audioCtx = state.audioCtx || new (window.AudioContext || window.webkitAudioContext)();
-      await state.audioCtx.resume();
-      state.nextPlayTime = state.audioCtx.currentTime;
 
       const wsUrl = `wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1alpha.GenerativeService.BidiGenerateContent?key=${encodeURIComponent(apiKey)}`;
       const ws = new WebSocket(wsUrl);
@@ -196,15 +210,18 @@
 
           if (msg.setupComplete) {
             state.lastTag = 'setupComplete';
-            state.nextPlayTime = state.audioCtx ? state.audioCtx.currentTime : 0;
+            await unlockAudio();
             renderStatus();
             addMsg('sys', '또또와 실시간 음성 연결이 시작됐어요!');
-            ws.send(JSON.stringify({
-              clientContent: {
-                turns: [{ role: 'user', parts: [{ text: '지금 시작이야. 표지 묻지 말고 "안녕 이든아! 오늘 읽고 싶은 2~3문장부터 또또한테 들려줄래?"라고 다정하게 말해줘.' }] }],
-                turnComplete: true
-              }
-            }));
+            setTimeout(() => {
+              if (!state.ws || state.ws.readyState !== 1) return;
+              state.ws.send(JSON.stringify({
+                clientContent: {
+                  turns: [{ role: 'user', parts: [{ text: '지금 시작이야. 표지 묻지 말고 "안녕 이든아! 오늘 읽고 싶은 2~3문장부터 또또한테 들려줄래?"라고 다정하게 말해줘.' }] }],
+                  turnComplete: true
+                }
+              }));
+            }, 250);
             return;
           }
 
@@ -280,7 +297,7 @@
       src.connect(ctx.destination);
 
       const now = ctx.currentTime;
-      if (state.nextPlayTime < now) state.nextPlayTime = now + 0.02;
+      if (state.nextPlayTime < now + 0.03) state.nextPlayTime = now + 0.05;
       src.start(state.nextPlayTime);
       state.nextPlayTime += buf.duration / PLAY_RATE;
     }
@@ -288,7 +305,7 @@
     async function toggleMic() {
       if (state.micOn) return stopMic();
       try {
-        await state.audioCtx.resume();
+        await unlockAudio();
         const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
         state.micStream = stream;
         const ctx = state.audioCtx;
