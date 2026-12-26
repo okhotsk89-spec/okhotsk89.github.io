@@ -64,6 +64,7 @@
       audioCtx: null,
       micStream: null,
       micProcessor: null,
+      micGain: null,
       micOn: false,
       nextPlayTime: 0,
       chunkNo: 1,
@@ -138,6 +139,7 @@
       await loadLastFocus();
       state.audioCtx = state.audioCtx || new (window.AudioContext || window.webkitAudioContext)();
       await state.audioCtx.resume();
+      state.nextPlayTime = state.audioCtx.currentTime;
 
       const wsUrl = `wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1alpha.GenerativeService.BidiGenerateContent?key=${encodeURIComponent(apiKey)}`;
       const ws = new WebSocket(wsUrl);
@@ -167,49 +169,64 @@
         }));
       };
 
-      ws.onmessage = (event) => {
-        const msg = JSON.parse(event.data);
-        console.log('WS MSG:', msg);
+      ws.onmessage = async (event) => {
+        try {
+          const raw = typeof event.data === 'string' ? event.data : await event.data.text();
+          const msg = JSON.parse(raw);
+          console.log('WS MSG:', msg);
 
-        if (msg.setupComplete) {
-          addMsg('sys', '또또와 실시간 음성 연결이 시작됐어요!');
-          ws.send(JSON.stringify({
-            clientContent: {
-              turns: [{ role: 'user', parts: [{ text: '지금 시작이야. 표지 묻지 말고 "안녕 이든아! 오늘 읽고 싶은 첫 문장부터 또또한테 들려줄래?"라고 다정하게 말해줘.' }] }],
-              turnComplete: true
+          if (msg.setupComplete) {
+            state.nextPlayTime = state.audioCtx ? state.audioCtx.currentTime : 0;
+            addMsg('sys', '또또와 실시간 음성 연결이 시작됐어요!');
+            ws.send(JSON.stringify({
+              clientContent: {
+                turns: [{
+                  role: 'user',
+                  parts: [{ text: '지금 시작이야. 표지 묻지 말고 "안녕 이든아! 오늘 읽고 싶은 첫 문장부터 또또한테 들려줄래?"라고 다정하게 말해줘.' }]
+                }],
+                turnComplete: true
+              }
+            }));
+            return;
+          }
+
+          const sc = msg.serverContent;
+          if (!sc) return;
+
+          const parts = sc.modelTurn?.parts || [];
+          let gotAudio = false;
+          for (const p of parts) {
+            if (p.inlineData?.data && (p.inlineData?.mimeType || '').includes('audio')) {
+              gotAudio = true;
+              await playPcm24k(base64ToInt16(p.inlineData.data));
             }
-          }));
-          return;
-        }
-
-        const sc = msg.serverContent;
-        if (!sc) return;
-
-        const parts = sc.modelTurn?.parts || [];
-        for (const p of parts) {
-          if (p.inlineData?.data && p.inlineData?.mimeType?.startsWith('audio/pcm')) {
-            playPcm24k(base64ToInt16(p.inlineData.data));
           }
-        }
+          if (gotAudio) setStatus('또또 음성 수신 중');
 
-        if (sc.inputTranscription?.text) state.childBuf += sc.inputTranscription.text;
-        if (sc.outputTranscription?.text) state.tutorBuf += sc.outputTranscription.text;
+          const inText = sc.inputTranscription?.text;
+          const outText = sc.outputTranscription?.text;
+          if (inText) state.childBuf += inText;
+          if (outText) state.tutorBuf += outText;
 
-        if (sc.turnComplete) {
-          if (state.childBuf.trim()) {
-            const line = `이든: ${state.childBuf.trim()}`;
-            addMsg('child', state.childBuf.trim());
-            state.chunkTranscript.push(line);
-            state.sessionTranscript.push(line);
-            state.childBuf = '';
+          if (sc.turnComplete) {
+            if (state.childBuf.trim()) {
+              const line = `이든: ${state.childBuf.trim()}`;
+              addMsg('child', state.childBuf.trim());
+              state.chunkTranscript.push(line);
+              state.sessionTranscript.push(line);
+              state.childBuf = '';
+            }
+            if (state.tutorBuf.trim()) {
+              const line = `또또: ${state.tutorBuf.trim()}`;
+              addMsg('tutor', state.tutorBuf.trim());
+              state.chunkTranscript.push(line);
+              state.sessionTranscript.push(line);
+              state.tutorBuf = '';
+            }
           }
-          if (state.tutorBuf.trim()) {
-            const line = `또또: ${state.tutorBuf.trim()}`;
-            addMsg('tutor', state.tutorBuf.trim());
-            state.chunkTranscript.push(line);
-            state.sessionTranscript.push(line);
-            state.tutorBuf = '';
-          }
+        } catch (err) {
+          console.error('MSG PARSE ERR:', err);
+          addMsg('sys', `수신 파싱 오류: ${err.message}`);
         }
       };
 
@@ -233,8 +250,11 @@
       };
     }
 
-    function playPcm24k(int16) {
+    async function playPcm24k(int16) {
+      if (!int16 || int16.length === 0) return;
       const ctx = state.audioCtx;
+      if (ctx.state === 'suspended') await ctx.resume();
+
       const buf = ctx.createBuffer(1, int16.length, 24000);
       const ch = buf.getChannelData(0);
       for (let i = 0; i < int16.length; i++) ch[i] = int16[i] / 32768;
@@ -244,7 +264,7 @@
       src.connect(ctx.destination);
 
       const now = ctx.currentTime;
-      if (state.nextPlayTime < now) state.nextPlayTime = now;
+      if (state.nextPlayTime < now) state.nextPlayTime = now + 0.02;
       src.start(state.nextPlayTime);
       state.nextPlayTime += buf.duration;
     }
@@ -258,6 +278,8 @@
         const ctx = state.audioCtx;
         const source = ctx.createMediaStreamSource(stream);
         const proc = ctx.createScriptProcessor(4096, 1, 1);
+        const muteGain = ctx.createGain();
+        muteGain.gain.value = 0;
 
         let sentCount = 0;
         proc.onaudioprocess = (e) => {
@@ -277,8 +299,10 @@
         };
 
         source.connect(proc);
-        proc.connect(ctx.destination);
+        proc.connect(muteGain);
+        muteGain.connect(ctx.destination);
         state.micProcessor = proc;
+        state.micGain = muteGain;
         state.micOn = true;
         $('btnMic').textContent = '🔇 마이크 끄기';
         addMsg('sys', '마이크가 켜졌어요. 편하게 말해 보세요!');
@@ -289,6 +313,7 @@
 
     function stopMic() {
       if (state.micProcessor) state.micProcessor.disconnect();
+      if (state.micGain) state.micGain.disconnect();
       if (state.micStream) state.micStream.getTracks().forEach(t => t.stop());
       state.micOn = false;
       $('btnMic').textContent = '🎤 마이크 켜기';
@@ -388,7 +413,6 @@
 
       $('btnFinalSave').disabled = true;
 
-      // 버퍼에 남아 있는 마지막 발화까지 반영
       if (state.childBuf.trim()) state.sessionTranscript.push(`이든: ${state.childBuf.trim()}`);
       if (state.tutorBuf.trim()) state.sessionTranscript.push(`또또: ${state.tutorBuf.trim()}`);
 
