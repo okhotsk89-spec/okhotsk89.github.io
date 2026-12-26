@@ -25,7 +25,7 @@
     .panel { background:var(--card); border-top:1px solid #e5e7eb; padding:10px 12px; display:flex; flex-direction:column; gap:8px; }
     .row { display:flex; gap:8px; flex-wrap:wrap; }
     details { background:#f9fafb; border:1px solid #e5e7eb; border-radius:10px; padding:8px 12px; font-size:12px; }
-    details input { width:100%; margin:4px 0 6px; padding:7px 8px; border:1px solid #d1d5db; border-radius:6px; }
+    details input, details select { width:100%; margin:4px 0 6px; padding:7px 8px; border:1px solid #d1d5db; border-radius:6px; background:#fff; }
   </style>
 </head>
 <body>
@@ -46,9 +46,15 @@
       <button class="btn btn-save" id="btnFinalSave" disabled>💾 최종 저장</button>
     </div>
     <details>
-      <summary>설정 (Gemini API Key / Apps Script URL)</summary>
+      <summary>설정 (Gemini API Key / Apps Script URL / 전송 포맷)</summary>
       <label>Gemini API Key <input id="apiKey" type="password" placeholder="AIza..." /></label>
       <label>Apps Script Web App URL <input id="gasUrl" type="text" placeholder="https://script.google.com/macros/s/.../exec" /></label>
+      <label>오디오 전송 포맷
+        <select id="audioFormat">
+          <option value="audio">realtimeInput.audio (권장)</option>
+          <option value="mediaChunks">realtimeInput.mediaChunks</option>
+        </select>
+      </label>
     </details>
   </div>
 
@@ -66,10 +72,13 @@
       micOn: false,
       nextPlayTime: 0,
       turnCount: 0,
+      lastTag: '대기',
+      lastPeak: 0,
       lastFocus: '없음',
-      turns: [],        // { turn_no, speaker, text } 자동 누적
+      turns: [],
       tutorBuf: '',
       childBuf: '',
+      turnAudioReceived: false,
       chunkLogsSent: false,
       summarySaved: false
     };
@@ -79,8 +88,11 @@
 
     $('apiKey').value = localStorage.getItem('ttoto_api_key') || '';
     $('gasUrl').value = localStorage.getItem('ttoto_gas_url') || '';
+    $('audioFormat').value = localStorage.getItem('ttoto_audio_fmt') || 'audio';
+
     $('apiKey').addEventListener('change', (e) => localStorage.setItem('ttoto_api_key', e.target.value.trim()));
     $('gasUrl').addEventListener('change', (e) => localStorage.setItem('ttoto_gas_url', e.target.value.trim()));
+    $('audioFormat').addEventListener('change', (e) => localStorage.setItem('ttoto_audio_fmt', e.target.value));
 
     function addMsg(cls, text) {
       const div = document.createElement('div');
@@ -90,8 +102,10 @@
       logEl.scrollTop = logEl.scrollHeight;
     }
 
-    function setStatus(label) {
-      $('status').textContent = `${label} · 턴 ${state.turnCount}`;
+    function renderStatus(extra = '') {
+      const base = extra ? `${extra} · ` : `${state.lastTag} · `;
+      const vol = state.micOn ? ` · 볼륨 ${state.lastPeak.toFixed(2)}` : '';
+      $('status').textContent = `${base}턴 ${state.turnCount}${vol}`;
     }
 
     async function loadLastFocus() {
@@ -129,6 +143,23 @@
       return new Int16Array(bytes.buffer);
     }
 
+    function sendRealtimePcm(base64Pcm) {
+      if (!state.ws || state.ws.readyState !== 1) return;
+      const fmt = $('audioFormat').value;
+      const payload = fmt === 'mediaChunks'
+        ? {
+            realtimeInput: {
+              mediaChunks: [{ mimeType: 'audio/pcm;rate=16000', data: base64Pcm }]
+            }
+          }
+        : {
+            realtimeInput: {
+              audio: { mimeType: 'audio/pcm;rate=16000', data: base64Pcm }
+            }
+          };
+      state.ws.send(JSON.stringify(payload));
+    }
+
     async function connectLive() {
       const apiKey = $('apiKey').value.trim();
       if (!apiKey) return alert('설정에서 Gemini API Key를 입력해 주세요.');
@@ -143,7 +174,8 @@
       state.ws = ws;
 
       ws.onopen = () => {
-        setStatus('연결됨');
+        state.lastTag = '연결됨';
+        renderStatus();
         $('btnMic').disabled = false;
         $('btnFinish').disabled = false;
         $('btnConnect').textContent = '연결 종료';
@@ -168,10 +200,11 @@
         try {
           const raw = typeof event.data === 'string' ? event.data : await event.data.text();
           const msg = JSON.parse(raw);
-          console.log('WS MSG:', msg);
 
           if (msg.setupComplete) {
+            state.lastTag = 'setupComplete';
             state.nextPlayTime = state.audioCtx ? state.audioCtx.currentTime : 0;
+            renderStatus();
             addMsg('sys', '또또와 실시간 음성 연결이 시작됐어요!');
             ws.send(JSON.stringify({
               clientContent: {
@@ -186,22 +219,27 @@
           }
 
           const sc = msg.serverContent;
-          if (!sc) return;
+          if (!sc) {
+            state.lastTag = Object.keys(msg)[0] || 'msg';
+            renderStatus();
+            return;
+          }
 
           const parts = sc.modelTurn?.parts || [];
-          let gotAudio = false;
           for (const p of parts) {
             if (p.inlineData?.data && (p.inlineData?.mimeType || '').includes('audio')) {
-              gotAudio = true;
+              state.turnAudioReceived = true;
+              state.lastTag = 'modelTurn(audio)';
+              renderStatus();
               await playPcm24k(base64ToInt16(p.inlineData.data));
             }
           }
-          if (gotAudio) setStatus('또또 말하는 중');
 
           if (sc.inputTranscription?.text) state.childBuf += sc.inputTranscription.text;
           if (sc.outputTranscription?.text) state.tutorBuf += sc.outputTranscription.text;
 
           if (sc.turnComplete) {
+            state.lastTag = 'turnComplete';
             if (state.childBuf.trim()) {
               const t = state.childBuf.trim();
               state.turnCount += 1;
@@ -215,23 +253,26 @@
               addMsg('tutor', t);
               state.turns.push({ turn_no: state.turnCount, speaker: 'tutor', text: t });
               state.tutorBuf = '';
+            } else if (state.turnAudioReceived) {
+              state.turnCount += 1;
+              state.turns.push({ turn_no: state.turnCount, speaker: 'tutor', text: '(음성 응답 수신)' });
             }
-            setStatus(state.micOn ? '듣는 중' : '연결됨');
+            state.turnAudioReceived = false;
+            renderStatus();
           }
         } catch (err) {
-          console.error('MSG PARSE ERR:', err);
           addMsg('sys', `수신 파싱 오류: ${err.message}`);
         }
       };
 
-      ws.onerror = (err) => {
-        console.error('WS ERROR:', err);
+      ws.onerror = () => {
         addMsg('sys', '연결 오류가 발생했어요.');
       };
 
       ws.onclose = (event) => {
         stopMic();
-        setStatus(`연결 종료 (${event.code})`);
+        state.lastTag = `종료(${event.code})`;
+        renderStatus();
         addMsg('sys', `종료 코드: ${event.code} / 사유: ${event.reason || '없음'}`);
         $('btnConnect').textContent = '실시간 시작';
         $('btnMic').disabled = true;
@@ -282,17 +323,11 @@
             const v = Math.abs(input[i]);
             if (v > peak) peak = v;
           }
+          state.lastPeak = peak;
           const pcm16 = downsampleTo16k(input, ctx.sampleRate);
-          state.ws.send(JSON.stringify({
-            realtimeInput: {
-              mediaChunks: [{
-                mimeType: 'audio/pcm;rate=16000',
-                data: bytesToBase64(new Uint8Array(pcm16.buffer))
-              }]
-            }
-          }));
+          sendRealtimePcm(bytesToBase64(new Uint8Array(pcm16.buffer)));
           sentCount += 1;
-          if (sentCount % 25 === 0) setStatus(`듣는 중 · 볼륨 ${peak.toFixed(2)}`);
+          if (sentCount % 25 === 0) renderStatus(`전송(${sentCount})`);
         };
 
         source.connect(proc);
@@ -302,7 +337,7 @@
         state.micGain = muteGain;
         state.micOn = true;
         $('btnMic').textContent = '🔇 마이크 끄기';
-        setStatus('듣는 중');
+        renderStatus('듣는 중');
       } catch (err) {
         addMsg('sys', `마이크 오류: ${err.message}`);
       }
@@ -395,7 +430,7 @@ ${transcript}
         }));
       }
       addMsg('sys', '감상과 책 제목 대화가 끝나면 [💾 최종 저장]을 눌러주세요.');
-      setStatus('마무리 대화 중');
+      renderStatus('마무리 대화 중');
     }
 
     async function saveFinalSummary() {
@@ -437,7 +472,7 @@ ${transcript}
 
       state.summarySaved = true;
       addMsg('sys', `문단 ${chunks.length}건 + 최종 요약 저장 완료!`);
-      setStatus('저장 완료');
+      renderStatus('저장 완료');
       if (state.ws && state.ws.readyState === 1) state.ws.close();
     }
 
