@@ -61,6 +61,7 @@
   <script>
     const LIVE_MODEL = 'models/gemini-3.8-live';
     const SUMMARY_MODEL = 'gemini-3.1-flash-lite';
+    const PLAY_RATE = 0.9; // 또또 말 속도 0.9배
     const sessionId = 'S' + new Date().toISOString().replace(/[-:T.Z]/g, '').slice(0, 14);
 
     const state = {
@@ -120,9 +121,11 @@
 
     function buildLiveSystemPrompt() {
       return `너는 초등 1학년 이든이와 함께 책을 읽는 다정한 AI 튜터 '또또'야.
-[대화 리듬]
+[대화 리듬 및 턴 유도]
 - 책 표지나 제목을 먼저 묻지 않는다.
-- 이든이가 2~3문장을 읽고 멈추면 방금 읽은 내용의 핵심(누구·무엇)이나 앞뒤 맥락을 짚는 짧은 질문 1개만 한다.
+- 이든이가 문장을 읽다가 1~2초 쉬어도 바로 질문하지 말고, 이야기가 이어지는지 잠깐 기다린다.
+- 2~3문장 흐름이 끝났다고 판단될 때만 핵심 사실(누구·무엇)이나 앞뒤 맥락을 짚는 짧은 질문 1개를 한다.
+- 이든이가 "이어서 읽을게"나 "다음 문장 읽을게"처럼 말하면 길게 설명하지 말고 "응, 이어서 읽어봐!"처럼 짧게만 반응한다.
 - 대답을 들으면 짧게 반응하고 다음 2~3문장을 이어 읽도록 자연스럽게 유도한다.
 - 말은 항상 2문장 이내, JSON·태그·마크다운 기호는 절대 출력하지 않는다.
 - 지난번 보완 포인트(${state.lastFocus})를 질문 난이도와 힌트에 반영한다.
@@ -147,16 +150,8 @@
       if (!state.ws || state.ws.readyState !== 1) return;
       const fmt = $('audioFormat').value;
       const payload = fmt === 'mediaChunks'
-        ? {
-            realtimeInput: {
-              mediaChunks: [{ mimeType: 'audio/pcm;rate=16000', data: base64Pcm }]
-            }
-          }
-        : {
-            realtimeInput: {
-              audio: { mimeType: 'audio/pcm;rate=16000', data: base64Pcm }
-            }
-          };
+        ? { realtimeInput: { mediaChunks: [{ mimeType: 'audio/pcm;rate=16000', data: base64Pcm }] } }
+        : { realtimeInput: { audio: { mimeType: 'audio/pcm;rate=16000', data: base64Pcm } } };
       state.ws.send(JSON.stringify(payload));
     }
 
@@ -185,9 +180,7 @@
             model: LIVE_MODEL,
             generationConfig: {
               responseModalities: ['AUDIO'],
-              speechConfig: {
-                voiceConfig: { prebuiltVoiceConfig: { voiceName: 'Aoede' } }
-              }
+              speechConfig: { voiceConfig: { prebuiltVoiceConfig: { voiceName: 'Aoede' } } }
             },
             inputAudioTranscription: {},
             outputAudioTranscription: {},
@@ -208,10 +201,7 @@
             addMsg('sys', '또또와 실시간 음성 연결이 시작됐어요!');
             ws.send(JSON.stringify({
               clientContent: {
-                turns: [{
-                  role: 'user',
-                  parts: [{ text: '지금 시작이야. 표지 묻지 말고 "안녕 이든아! 오늘 읽고 싶은 2~3문장부터 또또한테 들려줄래?"라고 다정하게 말해줘.' }]
-                }],
+                turns: [{ role: 'user', parts: [{ text: '지금 시작이야. 표지 묻지 말고 "안녕 이든아! 오늘 읽고 싶은 2~3문장부터 또또한테 들려줄래?"라고 다정하게 말해줘.' }] }],
                 turnComplete: true
               }
             }));
@@ -219,11 +209,7 @@
           }
 
           const sc = msg.serverContent;
-          if (!sc) {
-            state.lastTag = Object.keys(msg)[0] || 'msg';
-            renderStatus();
-            return;
-          }
+          if (!sc) return;
 
           const parts = sc.modelTurn?.parts || [];
           for (const p of parts) {
@@ -265,9 +251,7 @@
         }
       };
 
-      ws.onerror = () => {
-        addMsg('sys', '연결 오류가 발생했어요.');
-      };
+      ws.onerror = () => addMsg('sys', '연결 오류가 발생했어요.');
 
       ws.onclose = (event) => {
         stopMic();
@@ -277,9 +261,7 @@
         $('btnConnect').textContent = '실시간 시작';
         $('btnMic').disabled = true;
         $('btnFinish').disabled = true;
-        if (!state.summarySaved && state.turns.length > 0) {
-          $('btnFinalSave').disabled = false;
-        }
+        if (!state.summarySaved && state.turns.length > 0) $('btnFinalSave').disabled = false;
       };
     }
 
@@ -294,12 +276,13 @@
 
       const src = ctx.createBufferSource();
       src.buffer = buf;
+      src.playbackRate.value = PLAY_RATE;
       src.connect(ctx.destination);
 
       const now = ctx.currentTime;
       if (state.nextPlayTime < now) state.nextPlayTime = now + 0.02;
       src.start(state.nextPlayTime);
-      state.nextPlayTime += buf.duration;
+      state.nextPlayTime += buf.duration / PLAY_RATE;
     }
 
     async function toggleMic() {
