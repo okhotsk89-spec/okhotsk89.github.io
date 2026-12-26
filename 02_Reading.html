@@ -211,14 +211,20 @@
         }
       };
 
-      ws.onclose = () => {
+      ws.onerror = (err) => {
+        console.error('WS ERROR:', err);
+        addMsg('sys', '연결 오류가 발생했어요. 콘솔(F12)을 확인해 주세요.');
+      };
+
+      ws.onclose = (event) => {
+        console.warn('WS CLOSE:', event.code, event.reason);
         stopMic();
-        setStatus('연결 종료');
+        setStatus(`연결 종료 (code: ${event.code})`);
+        addMsg('sys', `종료 코드: ${event.code} / 사유: ${event.reason || '없음'}`);
         $('btnConnect').textContent = '실시간 시작';
         $('btnMic').disabled = true;
         $('btnChunkSave').disabled = true;
         $('btnFinish').disabled = true;
-        // 연결이 먼저 끊겨도 아직 최종 저장 전이면 저장 버튼은 유지
         if (!state.summarySaved && state.sessionTranscript.length > 0) {
           $('btnFinalSave').disabled = false;
         }
