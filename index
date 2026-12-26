@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>학습 앱 허브</title>
+  <style>
+    body {
+      margin: 0;
+      font-family: system-ui, -apple-system, sans-serif;
+      background: #f5f7fb;
+      color: #111827;
+      display: grid;
+      place-items: center;
+      min-height: 100vh;
+      padding: 24px;
+    }
+    .wrap {
+      width: 100%;
+      max-width: 560px;
+      display: grid;
+      gap: 16px;
+    }
+    .card {
+      display: block;
+      background: #fff;
+      border: 1px solid #e5e7eb;
+      border-radius: 14px;
+      padding: 20px 22px;
+      text-decoration: none;
+      color: inherit;
+    }
+    .card:hover {
+      border-color: #2563eb;
+    }
+    .title {
+      font-size: 18px;
+      font-weight: 700;
+      margin: 0 0 6px;
+    }
+    .desc {
+      margin: 0;
+      color: #4b5563;
+      font-size: 14px;
+    }
+  </style>
+</head>
+<body>
+  <main class="wrap">
+    <a class="card" href="./README.md.html">
+      <p class="title">자가학습 앱</p>
+      <p class="desc">과목별 자가학습 화면으로 이동</p>
+    </a>
+    <a class="card" href="./Reading.html">
+      <p class="title">독서도우미 (또또)</p>
+      <p class="desc">문단 읽기 및 질문·피드백 화면으로 이동</p>
+    </a>
+  </main>
+</body>
+</html>
