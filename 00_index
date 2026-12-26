@@ -47,11 +47,11 @@
 </head>
 <body>
   <main class="wrap">
-    <a class="card" href="./README.md.html">
+    <a class="card" href="./01_README.md.html">
       <p class="title">자가학습 앱</p>
       <p class="desc">과목별 자가학습 화면으로 이동</p>
     </a>
-    <a class="card" href="./Reading.html">
+    <a class="card" href="./02_Reading.html">
       <p class="title">독서도우미 (또또)</p>
       <p class="desc">문단 읽기 및 질문·피드백 화면으로 이동</p>
     </a>
