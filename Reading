@@ -1,0 +1,415 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>또또 실시간 독서 튜터 (Live API)</title>
+  <style>
+    :root { --bg:#f6f8fb; --card:#fff; --primary:#2563eb; --ok:#059669; --warn:#dc2626; --save:#7c3aed; --text:#111827; --muted:#6b7280; }
+    * { box-sizing: border-box; font-family: system-ui, -apple-system, sans-serif; }
+    body { margin:0; background:var(--bg); color:var(--text); display:flex; flex-direction:column; height:100dvh; }
+    header { background:var(--card); padding:12px 16px; border-bottom:1px solid #e5e7eb; display:flex; justify-content:space-between; align-items:center; gap:8px; }
+    header h1 { font-size:16px; margin:0; }
+    .meta { font-size:12px; color:var(--muted); margin-top:2px; }
+    .btn { border:none; border-radius:10px; padding:9px 12px; font-size:13px; font-weight:600; cursor:pointer; }
+    .btn-primary { background:var(--primary); color:#fff; }
+    .btn-ok { background:var(--ok); color:#fff; }
+    .btn-warn { background:var(--warn); color:#fff; }
+    .btn-save { background:var(--save); color:#fff; }
+    .btn-soft { background:#eef2ff; color:#1d4ed8; }
+    .btn:disabled { opacity:0.45; cursor:not-allowed; }
+    #log { flex:1; overflow-y:auto; padding:14px 16px; display:flex; flex-direction:column; gap:8px; }
+    .msg { max-width:86%; padding:10px 13px; border-radius:14px; font-size:14px; line-height:1.45; white-space:pre-wrap; }
+    .tutor { background:var(--card); border:1px solid #e5e7eb; align-self:flex-start; }
+    .child { background:var(--primary); color:#fff; align-self:flex-end; }
+    .sys { background:#f3f4f6; color:#374151; align-self:center; font-size:12px; border-radius:999px; padding:5px 12px; }
+    .panel { background:var(--card); border-top:1px solid #e5e7eb; padding:10px 12px; display:flex; flex-direction:column; gap:8px; }
+    .row { display:flex; gap:8px; flex-wrap:wrap; }
+    details { background:#f9fafb; border:1px solid #e5e7eb; border-radius:10px; padding:8px 12px; font-size:12px; }
+    details input { width:100%; margin:4px 0 6px; padding:7px 8px; border:1px solid #d1d5db; border-radius:6px; }
+  </style>
+</head>
+<body>
+  <header>
+    <div>
+      <h1>또또 실시간 독서 튜터 (Live)</h1>
+      <div class="meta" id="status">연결 대기 · 문단 1</div>
+    </div>
+    <button class="btn btn-primary" id="btnConnect">실시간 시작</button>
+  </header>
+
+  <main id="log"></main>
+
+  <div class="panel">
+    <div class="row">
+      <button class="btn btn-soft" id="btnMic" disabled>🎤 마이크 켜기</button>
+      <button class="btn btn-ok" id="btnChunkSave" disabled>✅ 문단 체크 저장</button>
+      <button class="btn btn-warn" id="btnFinish" disabled>🏁 다 읽었어!</button>
+      <button class="btn btn-save" id="btnFinalSave" disabled>💾 최종 저장</button>
+    </div>
+    <details>
+      <summary>설정 (Gemini API Key / Apps Script URL)</summary>
+      <label>Gemini API Key <input id="apiKey" type="password" placeholder="AIza..." /></label>
+      <label>Apps Script Web App URL <input id="gasUrl" type="text" placeholder="https://script.google.com/macros/s/.../exec" /></label>
+    </details>
+  </div>
+
+  <script>
+    const LIVE_MODEL = 'models/gemini-2.0-flash-live-001';
+    const SUMMARY_MODEL = 'gemini-2.5-flash';
+    const sessionId = 'S' + new Date().toISOString().replace(/[-:T.Z]/g, '').slice(0, 14);
+
+    const state = {
+      ws: null,
+      audioCtx: null,
+      micStream: null,
+      micProcessor: null,
+      micOn: false,
+      nextPlayTime: 0,
+      chunkNo: 1,
+      lastFocus: '없음',
+      chunkTranscript: [],
+      sessionTranscript: [],
+      tutorBuf: '',
+      childBuf: '',
+      retriesList: [],
+      finishMode: false,
+      summarySaved: false
+    };
+
+    const $ = (id) => document.getElementById(id);
+    const logEl = $('log');
+
+    $('apiKey').value = localStorage.getItem('ttoto_api_key') || '';
+    $('gasUrl').value = localStorage.getItem('ttoto_gas_url') || '';
+    $('apiKey').addEventListener('change', (e) => localStorage.setItem('ttoto_api_key', e.target.value.trim()));
+    $('gasUrl').addEventListener('change', (e) => localStorage.setItem('ttoto_gas_url', e.target.value.trim()));
+
+    function addMsg(cls, text) {
+      const div = document.createElement('div');
+      div.className = `msg ${cls}`;
+      div.textContent = text;
+      logEl.appendChild(div);
+      logEl.scrollTop = logEl.scrollHeight;
+    }
+
+    function setStatus(msg) {
+      $('status').textContent = `${msg} · 문단 ${state.chunkNo}`;
+    }
+
+    async function loadLastFocus() {
+      const url = $('gasUrl').value.trim();
+      if (!url) return;
+      try {
+        const res = await fetch(url);
+        const data = await res.json();
+        if (data.last_focus) state.lastFocus = data.last_focus;
+      } catch (_) {}
+    }
+
+    function buildLiveSystemPrompt() {
+      return `너는 초등 1학년 이든이와 함께 책을 읽는 다정한 AI 튜터 '또또'야.
+[핵심 원칙]
+- 책 표지나 제목을 먼저 묻지 않는다.
+- 말은 항상 2문장 이내로 짧고 따뜻하게 하고, 질문은 딱 1개만 한다.
+- JSON, 태그, 마크다운 기호는 절대 말하거나 출력하지 않는다.
+- 이든이가 한두 문장 또는 한 단락을 들려주면, 핵심 사실(누구·무엇)과 앞뒤 맥락 질문 1개를 던진다.
+- 지난번 보완 포인트(${state.lastFocus})를 질문 난이도와 힌트에 반영한다.
+- 맥락을 못 잡을 때: 1회=문장 위치/단어 힌트, 2회=①·② 2지선다, 3회=1문장 정답 정리 후 다음으로 이동.
+- 딴길로 샐 때: 1회=짧은 공감 후 책과 연결, 2회="한 문장만 더 vs 잠깐 쉬기" 선택권 부여, 3회=칭찬 후 마무리.`;
+    }
+
+    function bytesToBase64(bytes) {
+      let binary = '';
+      for (let i = 0; i < bytes.length; i++) binary += String.fromCharCode(bytes[i]);
+      return btoa(binary);
+    }
+    function base64ToInt16(b64) {
+      const bin = atob(b64);
+      const bytes = new Uint8Array(bin.length);
+      for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+      return new Int16Array(bytes.buffer);
+    }
+
+    async function connectLive() {
+      const apiKey = $('apiKey').value.trim();
+      if (!apiKey) return alert('설정에서 Gemini API Key를 입력해 주세요.');
+
+      await loadLastFocus();
+      state.audioCtx = state.audioCtx || new (window.AudioContext || window.webkitAudioContext)();
+      await state.audioCtx.resume();
+
+      const wsUrl = `wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1alpha.GenerativeService.BidiGenerateContent?key=${encodeURIComponent(apiKey)}`;
+      const ws = new WebSocket(wsUrl);
+      state.ws = ws;
+
+      ws.onopen = () => {
+        setStatus('실시간 연결됨');
+        $('btnMic').disabled = false;
+        $('btnChunkSave').disabled = false;
+        $('btnFinish').disabled = false;
+        $('btnConnect').textContent = '연결 종료';
+
+        ws.send(JSON.stringify({
+          setup: {
+            model: LIVE_MODEL,
+            generationConfig: {
+              responseModalities: ['AUDIO'],
+              speechConfig: {
+                voiceConfig: { prebuiltVoiceConfig: { voiceName: 'Aoede' } }
+              }
+            },
+            inputAudioTranscription: {},
+            outputAudioTranscription: {},
+            systemInstruction: { parts: [{ text: buildLiveSystemPrompt() }] }
+          }
+        }));
+      };
+
+      ws.onmessage = (event) => {
+        const msg = JSON.parse(event.data);
+
+        if (msg.setupComplete) {
+          addMsg('sys', '또또와 실시간 음성 연결이 시작됐어요!');
+          ws.send(JSON.stringify({
+            clientContent: {
+              turns: [{ role: 'user', parts: [{ text: '지금 시작이야. 표지 묻지 말고 "안녕 이든아! 오늘 읽고 싶은 첫 문장부터 또또한테 들려줄래?"라고 다정하게 말해줘.' }] }],
+              turnComplete: true
+            }
+          }));
+          return;
+        }
+
+        const sc = msg.serverContent;
+        if (!sc) return;
+
+        const parts = sc.modelTurn?.parts || [];
+        for (const p of parts) {
+          if (p.inlineData?.data && p.inlineData?.mimeType?.startsWith('audio/pcm')) {
+            playPcm24k(base64ToInt16(p.inlineData.data));
+          }
+        }
+
+        if (sc.inputTranscription?.text) state.childBuf += sc.inputTranscription.text;
+        if (sc.outputTranscription?.text) state.tutorBuf += sc.outputTranscription.text;
+
+        if (sc.turnComplete) {
+          if (state.childBuf.trim()) {
+            const line = `이든: ${state.childBuf.trim()}`;
+            addMsg('child', state.childBuf.trim());
+            state.chunkTranscript.push(line);
+            state.sessionTranscript.push(line);
+            state.childBuf = '';
+          }
+          if (state.tutorBuf.trim()) {
+            const line = `또또: ${state.tutorBuf.trim()}`;
+            addMsg('tutor', state.tutorBuf.trim());
+            state.chunkTranscript.push(line);
+            state.sessionTranscript.push(line);
+            state.tutorBuf = '';
+          }
+        }
+      };
+
+      ws.onclose = () => {
+        stopMic();
+        setStatus('연결 종료');
+        $('btnConnect').textContent = '실시간 시작';
+        $('btnMic').disabled = true;
+        $('btnChunkSave').disabled = true;
+        $('btnFinish').disabled = true;
+        // 연결이 먼저 끊겨도 아직 최종 저장 전이면 저장 버튼은 유지
+        if (!state.summarySaved && state.sessionTranscript.length > 0) {
+          $('btnFinalSave').disabled = false;
+        }
+      };
+    }
+
+    function playPcm24k(int16) {
+      const ctx = state.audioCtx;
+      const buf = ctx.createBuffer(1, int16.length, 24000);
+      const ch = buf.getChannelData(0);
+      for (let i = 0; i < int16.length; i++) ch[i] = int16[i] / 32768;
+
+      const src = ctx.createBufferSource();
+      src.buffer = buf;
+      src.connect(ctx.destination);
+
+      const now = ctx.currentTime;
+      if (state.nextPlayTime < now) state.nextPlayTime = now;
+      src.start(state.nextPlayTime);
+      state.nextPlayTime += buf.duration;
+    }
+
+    async function toggleMic() {
+      if (state.micOn) return stopMic();
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      state.micStream = stream;
+      const ctx = state.audioCtx;
+      const source = ctx.createMediaStreamSource(stream);
+      const proc = ctx.createScriptProcessor(4096, 1, 1);
+
+      proc.onaudioprocess = (e) => {
+        if (!state.ws || state.ws.readyState !== 1) return;
+        const input = e.inputBuffer.getChannelData(0);
+        const pcm16 = downsampleTo16k(input, ctx.sampleRate);
+        state.ws.send(JSON.stringify({
+          realtimeInput: {
+            audio: {
+              data: bytesToBase64(new Uint8Array(pcm16.buffer)),
+              mimeType: 'audio/pcm;rate=16000'
+            }
+          }
+        }));
+      };
+
+      source.connect(proc);
+      proc.connect(ctx.destination);
+      state.micProcessor = proc;
+      state.micOn = true;
+      $('btnMic').textContent = '🔇 마이크 끄기';
+    }
+
+    function stopMic() {
+      if (state.micProcessor) state.micProcessor.disconnect();
+      if (state.micStream) state.micStream.getTracks().forEach(t => t.stop());
+      state.micOn = false;
+      $('btnMic').textContent = '🎤 마이크 켜기';
+    }
+
+    function downsampleTo16k(float32, inRate) {
+      const ratio = inRate / 16000;
+      const outLen = Math.floor(float32.length / ratio);
+      const out = new Int16Array(outLen);
+      for (let i = 0; i < outLen; i++) {
+        const s = Math.max(-1, Math.min(1, float32[Math.floor(i * ratio)]));
+        out[i] = s < 0 ? s * 0x8000 : s * 0x7FFF;
+      }
+      return out;
+    }
+
+    async function extractAndSaveJson(prompt, payloadBuilder) {
+      const apiKey = $('apiKey').value.trim();
+      const gasUrl = $('gasUrl').value.trim();
+      if (!apiKey || !gasUrl) {
+        addMsg('sys', '설정에서 Gemini API Key와 Apps Script URL을 확인해 주세요.');
+        return null;
+      }
+
+      const res = await fetch(
+        `https://generativelanguage.googleapis.com/v1beta/models/${SUMMARY_MODEL}:generateContent?key=${encodeURIComponent(apiKey)}`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            contents: [{ role: 'user', parts: [{ text: prompt }] }],
+            generationConfig: { responseMimeType: 'application/json' }
+          })
+        }
+      );
+      const data = await res.json();
+      const rawJson = data?.candidates?.[0]?.content?.parts?.[0]?.text || '{}';
+      const parsed = JSON.parse(rawJson);
+
+      await fetch(gasUrl, {
+        method: 'POST',
+        mode: 'no-cors',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payloadBuilder(parsed))
+      });
+      return parsed;
+    }
+
+    async function saveChunkLog() {
+      if (state.chunkTranscript.length === 0) return addMsg('sys', '저장할 대화 내용이 아직 없어요.');
+      const text = state.chunkTranscript.join('\n');
+      const prompt = `아래 초등 1학년 독서 대화에서 문단 로그 JSON만 반환해.\n대화:\n${text}\n\n형식: {"chunk_text":"읽은 문장 요약","retry_count":0,"off_topic_count":0,"stuck_type":"없음|어휘 모름|주체 혼동(누가)|이유·인과|단순 집중 저하","resolved_by":"자력|위치힌트|2지선다|정답제시","child_summary":"이든이 이해 요약"}`;
+
+      const saved = await extractAndSaveJson(prompt, (p) => ({
+        type: 'chunk_log',
+        session_id: sessionId,
+        book_title: '미입력',
+        chunk_no: state.chunkNo,
+        chunk_text: p.chunk_text || '',
+        retry_count: p.retry_count ?? 0,
+        off_topic_count: p.off_topic_count ?? 0,
+        stuck_type: p.stuck_type || '없음',
+        resolved_by: p.resolved_by || '자력',
+        child_summary: p.child_summary || ''
+      }));
+
+      if (!saved) return;
+      state.retriesList.push(saved.retry_count ?? 0);
+      addMsg('sys', `문단 ${state.chunkNo} 로그를 Google Sheets에 저장했어요!`);
+      state.chunkTranscript = [];
+      state.chunkNo += 1;
+      setStatus('실시간 연결됨');
+    }
+
+    // 1단계: 감상과 책 제목 질문 시작 (자동 저장 없음)
+    async function startFinishStep() {
+      if (state.chunkTranscript.length > 0) await saveChunkLog();
+      state.finishMode = true;
+      $('btnFinalSave').disabled = false;
+
+      if (state.ws && state.ws.readyState === 1) {
+        state.ws.send(JSON.stringify({
+          clientContent: {
+            turns: [{ role: 'user', parts: [{ text: '이든이가 다 읽었어! 느낀 점 1개를 묻고 오늘 잘한 점을 칭찬한 뒤, 마지막에 책 이름이 뭐였는지 한 번만 가볍게 물어봐줘.' }] }],
+            turnComplete: true
+          }
+        }));
+      }
+      addMsg('sys', '감상과 책 제목 대화를 마친 뒤 [💾 최종 저장] 버튼을 눌러주세요.');
+      setStatus('마무리 대화 중');
+    }
+
+    // 2단계: 대화 완료 후 수동으로 SessionSummary 저장
+    async function saveFinalSummary() {
+      if (state.summarySaved) return addMsg('sys', '이미 최종 저장이 완료된 세션이에요.');
+      if (state.sessionTranscript.length === 0) return addMsg('sys', '저장할 세션 대화가 없어요.');
+
+      $('btnFinalSave').disabled = true;
+
+      // 버퍼에 남아 있는 마지막 발화까지 반영
+      if (state.childBuf.trim()) state.sessionTranscript.push(`이든: ${state.childBuf.trim()}`);
+      if (state.tutorBuf.trim()) state.sessionTranscript.push(`또또: ${state.tutorBuf.trim()}`);
+
+      const text = state.sessionTranscript.join('\n');
+      const avgRetry = state.retriesList.length
+        ? (state.retriesList.reduce((a, b) => a + b, 0) / state.retriesList.length).toFixed(1)
+        : 0;
+      const prompt = `아래 독서 대화 전체에서 세션 요약 JSON만 반환해.\n대화:\n${text}\n\n형식: {"book_title":"제목 또는 제목 모름","feeling_quote":"이든이 감상 원문","tutor_feedback":"칭찬 및 보완 피드백","next_focus":"다음 회차 보완 포인트"}`;
+
+      const saved = await extractAndSaveJson(prompt, (p) => ({
+        type: 'session_summary',
+        session_id: sessionId,
+        book_title: p.book_title || '제목 모름',
+        avg_retry: Number(avgRetry),
+        feeling_quote: p.feeling_quote || '',
+        tutor_feedback: p.tutor_feedback || '',
+        next_focus: p.next_focus || '없음'
+      }));
+
+      if (!saved) {
+        $('btnFinalSave').disabled = false;
+        return;
+      }
+
+      state.summarySaved = true;
+      addMsg('sys', `최종 저장 완료! (책: ${saved.book_title || '제목 모름'})`);
+      setStatus('최종 저장 완료');
+      if (state.ws && state.ws.readyState === 1) state.ws.close();
+    }
+
+    $('btnConnect').addEventListener('click', () => {
+      if (state.ws && state.ws.readyState === 1) state.ws.close();
+      else connectLive();
+    });
+    $('btnMic').addEventListener('click', toggleMic);
+    $('btnChunkSave').addEventListener('click', saveChunkLog);
+    $('btnFinish').addEventListener('click', startFinishStep);
+    $('btnFinalSave').addEventListener('click', saveFinalSummary);
+  </script>
+</body>
+</html>
