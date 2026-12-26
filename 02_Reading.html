@@ -150,6 +150,7 @@
         $('btnFinish').disabled = false;
         $('btnConnect').textContent = '연결 종료';
 
+        console.log('WS OPEN');
         ws.send(JSON.stringify({
           setup: {
             model: LIVE_MODEL,
