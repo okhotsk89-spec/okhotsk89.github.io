@@ -580,8 +580,8 @@
                 speechConfig: { voiceConfig: { prebuiltVoiceConfig: { voiceName: state.voice } } },
               },
               systemInstruction: { parts: [{ text: buildSystemPrompt() }] },
-              inputAudioTranscription: {},
-              outputAudioTranscription: {},
+             // inputAudioTranscription: {},
+             // outputAudioTranscription: {},
             },
           }));
         };
@@ -645,7 +645,7 @@
         state.ws.onclose = (ev) => {
           if (!state.finishing) {
             if (ev && ev.code && ev.code !== 1000) {
-              els.userCaption.textContent = `연결 종료 코드: ${ev.code}`;
+              els.userCaption.textContent =  `종료 코드: ${ev.code} / 이유: ${ev.reason || "없음"}`;
             }
             stopLive(false);
           }
