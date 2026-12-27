@@ -61,9 +61,9 @@
   <script>
     const LIVE_MODEL = 'models/gemini-3.8-live';
     const SUMMARY_MODEL = 'gemini-3.1-flash-lite';
-    const PLAY_RATE = 0.9;
-    const NOISE_FLOOR = 0.015;      // 배경소음 VAD 오작동 완화
-    const POST_SPEAK_COOLDOWN = 0.45; // 또또 말 끝난 뒤 겹침 방지 여유(초)
+    const PLAY_RATE = 0.95;          // 응답 체감 속도 확보 (원하면 0.9)
+    const NOISE_FLOOR = 0.006;       // 작은 끝소리·단답 보호
+    const POST_SPEAK_COOLDOWN = 0.15;// 겹침 최소화 + 빠른 턴 전환
     const sessionId = 'S' + new Date().toISOString().replace(/[-:T.Z]/g, '').slice(0, 14);
 
     const state = {
@@ -75,6 +75,7 @@
       micOn: false,
       nextPlayTime: 0,
       tutorSpeakingUntil: 0,
+      replyTimer: null,
       turnCount: 0,
       lastTag: '대기',
       lastPeak: 0,
@@ -123,7 +124,7 @@
       src.buffer = silent;
       src.connect(state.audioCtx.destination);
       src.start();
-      state.nextPlayTime = Math.max(state.nextPlayTime, state.audioCtx.currentTime + 0.06);
+      state.nextPlayTime = Math.max(state.nextPlayTime, state.audioCtx.currentTime + 0.04);
     }
 
     async function loadLastFocus() {
@@ -137,23 +138,12 @@
     }
 
     function buildLiveSystemPrompt() {
-      return `너는 초등 1학년 이든이와 함께 책을 읽는 다정한 AI 튜터 '또또'야.
-
-[언어 절대 규칙]
-- 모든 대화와 응답은 100% 한국어로만 한다.
-- 이든이의 발음이 흔들리거나 짧은 소리·잡음이 섞여도 영어, 스페인어, 태국어 등 외국어로 절대 인식하거나 응답하지 않는다.
-
-[읽기 턴·끼어들기 방지 규칙]
-- 책 표지나 제목을 먼저 묻지 않는다.
-- 이든이가 "응", "알았어", "네", "이어서 읽을게"처럼 답하면 질문이나 설명을 덧붙이지 말고 아주 짧게만 듣고 기다린다.
-- 이든이가 책을 소리 내어 읽는 도중 문장 사이에 1~3초 쉬어도 절대 끼어들지 않는다.
-- 2~3문장 읽기가 끝난 뒤에만 핵심 사실(누구·무엇)이나 앞뒤 맥락을 묻는 짧은 질문 1개만 한다.
-- 말은 항상 2문장 이내, JSON·태그·마크다운 기호는 절대 출력하지 않는다.
-- 지난번 보완 포인트(${state.lastFocus})를 질문 난이도와 힌트에 반영한다.
-
-[막힘·이탈 대응]
-- 맥락을 못 잡으면: 1회=문장 위치/단어 힌트, 2회=①·② 2지선다, 3회=1문장 정답 정리 후 다음으로 이동.
-- 딴길로 새면: 1회=짧은 공감 후 책과 연결, 2회="한 문장만 더 vs 잠깐 쉬기" 선택권 부여, 3회=칭찬 후 마무리.`;
+      return `초등 1학년 이든이 독서 튜터 '또또'.
+- 100% 한국어로만 답한다(외국어 오인식 금지).
+- 대답을 들으면 1문장으로 짧게 반응하고 바로 다음 질문이나 읽기를 유도한다.
+- 표지 질문 금지, JSON/마크다운 금지.
+- 보완 포인트(${state.lastFocus}) 반영.
+- 막힘: 1회 위치/단어 힌트, 2회 2지선다, 3회 1문장 정리. 이탈: 1회 공감·연결, 2회 선택권, 3회 마무리.`;
     }
 
     function bytesToBase64(bytes) {
@@ -182,7 +172,7 @@
       if (!apiKey) return alert('설정에서 Gemini API Key를 입력해 주세요.');
 
       await unlockAudio();
-      await loadLastFocus();
+      loadLastFocus(); // 응답 대기 지연 방지를 위해 비동기 병행
 
       const wsUrl = `wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1alpha.GenerativeService.BidiGenerateContent?key=${encodeURIComponent(apiKey)}`;
       const ws = new WebSocket(wsUrl);
@@ -223,11 +213,11 @@
               if (!state.ws || state.ws.readyState !== 1) return;
               state.ws.send(JSON.stringify({
                 clientContent: {
-                  turns: [{ role: 'user', parts: [{ text: '지금 시작이야. 한국어로만 말하고, 표지 묻지 말고 "안녕 이든아! 오늘 읽고 싶은 2~3문장부터 또또한테 들려줄래?"라고 다정하게 말해줘.' }] }],
+                  turns: [{ role: 'user', parts: [{ text: '한국어로만 "안녕 이든아! 2~3문장 읽어줘."라고 짧게 인사해.' }] }],
                   turnComplete: true
                 }
               }));
-            }, 250);
+            }, 150);
             return;
           }
 
@@ -237,6 +227,7 @@
           const parts = sc.modelTurn?.parts || [];
           for (const p of parts) {
             if (p.inlineData?.data && (p.inlineData?.mimeType || '').includes('audio')) {
+              clearTimeout(state.replyTimer);
               state.turnAudioReceived = true;
               state.lastTag = 'modelTurn(audio)';
               renderStatus();
@@ -277,6 +268,7 @@
       ws.onerror = () => addMsg('sys', '연결 오류가 발생했어요.');
 
       ws.onclose = (event) => {
+        clearTimeout(state.replyTimer);
         stopMic();
         state.lastTag = `종료(${event.code})`;
         renderStatus();
@@ -303,7 +295,7 @@
       src.connect(ctx.destination);
 
       const now = ctx.currentTime;
-      if (state.nextPlayTime < now + 0.03) state.nextPlayTime = now + 0.05;
+      if (state.nextPlayTime < now + 0.02) state.nextPlayTime = now + 0.03;
       const duration = buf.duration / PLAY_RATE;
       src.start(state.nextPlayTime);
       state.nextPlayTime += duration;
@@ -315,16 +307,12 @@
       try {
         await unlockAudio();
         const stream = await navigator.mediaDevices.getUserMedia({
-          audio: {
-            echoCancellation: true,
-            noiseSuppression: true,
-            autoGainControl: true
-          }
+          audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true }
         });
         state.micStream = stream;
         const ctx = state.audioCtx;
         const source = ctx.createMediaStreamSource(stream);
-        const proc = ctx.createScriptProcessor(4096, 1, 1);
+        const proc = ctx.createScriptProcessor(2048, 1, 1);
         const muteGain = ctx.createGain();
         muteGain.gain.value = 0;
 
@@ -339,15 +327,13 @@
           }
           state.lastPeak = peak;
 
-          // 또또가 말하는 동안 및 직후 쿨다운에는 이든이 발화 겹침 방지
           if (ctx.currentTime < state.tutorSpeakingUntil) return;
-          // 배경소음만 있을 때는 서버 전송 생략
           if (peak < NOISE_FLOOR) return;
 
           const pcm16 = downsampleTo16k(input, ctx.sampleRate);
           sendRealtimePcm(bytesToBase64(new Uint8Array(pcm16.buffer)));
           sentCount += 1;
-          if (sentCount % 25 === 0) renderStatus(`전송(${sentCount})`);
+          if (sentCount % 40 === 0) renderStatus(`전송(${sentCount})`);
         };
 
         source.connect(proc);
@@ -444,7 +430,7 @@ ${transcript}
       if (state.ws && state.ws.readyState === 1) {
         state.ws.send(JSON.stringify({
           clientContent: {
-            turns: [{ role: 'user', parts: [{ text: '이든이가 다 읽었어! 한국어로만 느낀 점 1개를 묻고 오늘 잘한 점을 칭찬한 뒤, 마지막에 책 이름이 뭐였는지 한 번만 가볍게 물어봐줘.' }] }],
+            turns: [{ role: 'user', parts: [{ text: '한국어로만 느낀 점 1개와 책 제목을 짧게 물어봐.' }] }],
             turnComplete: true
           }
         }));
