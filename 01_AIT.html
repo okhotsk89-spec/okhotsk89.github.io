@@ -213,6 +213,20 @@
       word-break: keep-all;
     }
 
+    .vocab-chip {
+      font-size: 12px;
+      font-weight: 700;
+      color: #475569;
+      background: #F8FAFC;
+      border: 1px solid #E2E8F0;
+      border-radius: 999px;
+      padding: 5px 12px;
+      max-width: 100%;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
     .sub-caption {
       min-height: 20px;
       font-size: 13px;
@@ -322,6 +336,7 @@
       <div class="avatar" id="avatar">🐻</div>
       <div class="state-pill" id="statePill">아래 버튼을 눌러 또또를 불러줘</div>
       <div class="transcript-box" id="aiBubble">안녕! 오늘도 또또랑 편하게 이야기하자.</div>
+      <div class="vocab-chip" id="vocabChip">오늘 어휘: 교실, 준비물, 차례, 약속</div>
       <div class="sub-caption" id="userCaption"></div>
     </main>
 
@@ -396,12 +411,22 @@
       voice: localStorage.getItem(STORAGE.voice) || "Aoede",
       gasUrl: localStorage.getItem(STORAGE.gasUrl) || "",
       token: localStorage.getItem(STORAGE.token) || "",
-      minutes: parseInt(localStorage.getItem(STORAGE.minutes) || "15", 10),
-      config: { subject: "국어", topic: "학교생활과 규칙", targets: "교실, 준비물, 차례, 기다리다", level: "하", memo: "" },
+      minutes: Math.max(1, parseInt(localStorage.getItem(STORAGE.minutes) || "15", 10) || 15),
+      config: {
+        subject: "국어",
+        topic: "학교생활과 규칙",
+        targets: "교실, 준비물, 차례, 약속",
+        level: "하",
+        memo: "",
+        vocabGrade: "1학년",
+        vocabExtra: "",
+        vocabHint: "",
+      },
       sessionId: makeSessionId(),
       turns: [],
       currentUserBuf: "",
       currentAiBuf: "",
+      turnHasRecorded: false,
       lastTurnEndTime: Date.now(),
       remainingSec: 15 * 60,
       totalSec: 15 * 60,
@@ -426,6 +451,7 @@
       avatar: document.getElementById("avatar"),
       statePill: document.getElementById("statePill"),
       aiBubble: document.getElementById("aiBubble"),
+      vocabChip: document.getElementById("vocabChip"),
       userCaption: document.getElementById("userCaption"),
       liveToggleBtn: document.getElementById("liveToggleBtn"),
       settingsOverlay: document.getElementById("settingsOverlay"),
@@ -452,7 +478,16 @@
       if (pillText) els.statePill.textContent = pillText;
     }
 
+    function renderConfigMeta() {
+      const cfg = state.config || {};
+      els.subjectBadge.textContent = cfg.subject || "국어";
+      els.topicLabel.textContent = cfg.topic || "학교생활과 규칙";
+      const gradePrefix = cfg.vocabGrade ? `[${cfg.vocabGrade}/${cfg.level || "하"}] ` : "";
+      els.vocabChip.textContent = `오늘 어휘: ${gradePrefix}${cfg.targets || "-"}`;
+    }
+
     async function loadConfig() {
+      renderConfigMeta();
       if (!state.gasUrl || !state.token) {
         els.topicLabel.textContent = "설정(⚙️)에서 API 키·URL 입력";
         return;
@@ -462,9 +497,8 @@
         const res = await fetch(`${state.gasUrl}${sep}token=${encodeURIComponent(state.token)}`);
         const data = await res.json();
         if (data.ok && data.config) {
-          state.config = data.config;
-          els.subjectBadge.textContent = state.config.subject;
-          els.topicLabel.textContent = state.config.topic;
+          state.config = Object.assign({}, state.config, data.config);
+          renderConfigMeta();
         } else {
           els.userCaption.textContent = data.error || "설정 조회 실패";
         }
@@ -474,11 +508,20 @@
     }
 
     function buildSystemPrompt() {
+      const level = state.config.level || "하";
+      const levelGuide = level === "중"
+        ? "어려운 낱말은 쉬운 뜻과 짧은 예문으로 먼저 풀어준 뒤 경험 1가지만 물어봐."
+        : "반말로 1~2문장 이내만 쓰고, 선택지 최대 2개로 쉽게 답하게 해줘.";
+
       return [
         '너는 초등학교 1학년 아이와 실시간 음성으로 대화하는 다정한 친구 "또또"야.',
-        '반말로 1~2문장 이내의 쉬운 말만 쓰고, 재촉·교정하지 마.',
-        `과목: ${state.config.subject}, 주제: ${state.config.topic}, 목표어휘: ${state.config.targets}, 난이도: ${state.config.level}`,
-        state.config.memo ? `메모: ${state.config.memo}` : "",
+        levelGuide,
+        "음성으로 읽힐 것을 전제로 이모지, 특수기호, 괄호 설명은 쓰지 마.",
+        "틀리거나 단어로만 답해도 절대 재촉하거나 교정하지 말고 먼저 다정하게 받아줘.",
+        `과목: ${state.config.subject}, 주제: ${state.config.topic}, 목표어휘: ${state.config.targets}, 난이도: ${level}`,
+        state.config.vocabExtra ? `보충어휘: ${state.config.vocabExtra}` : "",
+        state.config.vocabHint ? `대화 힌트: ${state.config.vocabHint}` : "",
+        state.config.memo ? `부모 특별메모: ${state.config.memo}` : "",
       ].filter(Boolean).join("\n");
     }
 
@@ -548,6 +591,24 @@
       if (state.audioCtx) state.nextPlayTime = state.audioCtx.currentTime;
     }
 
+    function flushCurrentTurn(force = false) {
+      const u = state.currentUserBuf.trim();
+      const a = state.currentAiBuf.trim();
+      if (!u && !a) return;
+      if (!force && state.turnHasRecorded) return;
+
+      const delaySec = Math.max(0, Math.round((Date.now() - state.lastTurnEndTime) / 1000));
+      state.turns.push({
+        user: u || "(음성)",
+        ai: a || "(음성)",
+        delaySec,
+      });
+      state.currentUserBuf = "";
+      state.currentAiBuf = "";
+      state.turnHasRecorded = true;
+      state.lastTurnEndTime = Date.now();
+    }
+
     async function startLive() {
       if (!state.apiKey) {
         els.settingsOverlay.classList.add("show");
@@ -580,8 +641,8 @@
                 speechConfig: { voiceConfig: { prebuiltVoiceConfig: { voiceName: state.voice } } },
               },
               systemInstruction: { parts: [{ text: buildSystemPrompt() }] },
-             // inputAudioTranscription: {},
-             // outputAudioTranscription: {},
+              inputAudioTranscription: {},
+              outputAudioTranscription: {},
             },
           }));
         };
@@ -596,7 +657,10 @@
             setVisualState("listening", "연결 완료 · 또또가 인사할게");
             state.ws.send(JSON.stringify({
               clientContent: {
-                turns: [{ role: "user", parts: [{ text: `안녕 또또야! ${state.config.topic} 주제로 짧게 인사해 줘.` }] }],
+                turns: [{
+                  role: "user",
+                  parts: [{ text: `안녕 또또야! ${state.config.topic} 주제로 짧게 인사해 줘.` }]
+                }],
                 turnComplete: true,
               },
             }));
@@ -612,10 +676,12 @@
             setVisualState("listening", "듣고 있어 · 편하게 말해줘");
           }
           if (sc.inputTranscription && sc.inputTranscription.text) {
+            state.turnHasRecorded = false;
             state.currentUserBuf += sc.inputTranscription.text;
             els.userCaption.textContent = `내가 한 말: ${state.currentUserBuf.trim()}`;
           }
           if (sc.outputTranscription && sc.outputTranscription.text) {
+            state.turnHasRecorded = false;
             state.currentAiBuf += sc.outputTranscription.text;
             els.aiBubble.textContent = state.currentAiBuf.trim();
           }
@@ -625,15 +691,7 @@
             }
           }
           if (sc.turnComplete) {
-            const u = state.currentUserBuf.trim();
-            const a = state.currentAiBuf.trim();
-            if (u || a) {
-              const delaySec = Math.max(0, Math.round((Date.now() - state.lastTurnEndTime) / 1000));
-              state.turns.push({ user: u || "(음성)", ai: a || "(음성)", delaySec });
-            }
-            state.currentUserBuf = "";
-            state.currentAiBuf = "";
-            state.lastTurnEndTime = Date.now();
+            flushCurrentTurn(false);
           }
         };
 
@@ -643,9 +701,10 @@
         };
 
         state.ws.onclose = (ev) => {
+          console.warn("Live WS closed", ev && ev.code, ev && ev.reason);
           if (!state.finishing) {
             if (ev && ev.code && ev.code !== 1000) {
-              els.userCaption.textContent =  `종료 코드: ${ev.code} / 이유: ${ev.reason || "없음"}`;
+              els.userCaption.textContent = `종료 코드: ${ev.code} / 이유: ${ev.reason || "없음"}`;
             }
             stopLive(false);
           }
@@ -702,7 +761,10 @@
           els.timerFill.style.backgroundColor = "#E0825B";
           if (state.ws && state.ws.readyState === WebSocket.OPEN) {
             state.ws.send(JSON.stringify({
-              clientContent: { turns: [{ role: "user", parts: [{ text: "2분 뒤 마칠 시간이야. 다정하게 마무리 예고해 줘." }] }], turnComplete: true },
+              clientContent: {
+                turns: [{ role: "user", parts: [{ text: "2분 뒤 마칠 시간이야. 다정하게 마무리 예고해 줘." }] }],
+                turnComplete: true,
+              },
             }));
           }
         }
@@ -718,10 +780,7 @@
       state.finishing = true;
       clearInterval(state.timerId);
       stopLive(false);
-
-      if (state.currentUserBuf.trim() || state.currentAiBuf.trim()) {
-        state.turns.push({ user: state.currentUserBuf.trim() || "(음성)", ai: state.currentAiBuf.trim() || "(음성)", delaySec: 0 });
-      }
+      flushCurrentTurn(false);
 
       els.reportOverlay.classList.add("show");
       if (!state.gasUrl || !state.token) {
@@ -747,15 +806,22 @@
           }),
         });
         const data = await res.json();
-        if (data.ok && data.report && data.report.evaluation) {
-          const ev = data.report.evaluation;
-          els.reportContent.textContent =
-            `${autoEnded ? "시간이 다 되어 마쳤어요.\n" : ""}이해도: ${ev["이해도수준"]}\n` +
-            `반응 어휘: ${ev["반응한_어휘"]}\n막힌 지점: ${ev["문제점_막힌지점"]}\n` +
-            `내일 추천: ${ev["보완점_내일추천"]}\n메일 발송: ${data.report.emailStatus}`;
-        } else {
-          els.reportContent.textContent = data.error || "시트에서 결과를 확인해 주세요.";
+        if (data.ok && data.report) {
+          const rep = data.report;
+          if (rep.status === "skipped" || rep.status === "duplicate") {
+            els.reportContent.textContent = rep.reason || "리포트 저장이 건너뛰어졌습니다.";
+            return;
+          }
+          if (rep.evaluation) {
+            const ev = rep.evaluation;
+            els.reportContent.textContent =
+              `${autoEnded ? "시간이 다 되어 마쳤어요.\n" : ""}이해도: ${ev["이해도수준"]}\n` +
+              `반응 어휘: ${ev["반응한_어휘"]}\n막힌 지점: ${ev["문제점_막힌지점"]}\n` +
+              `내일 추천: ${ev["보완점_내일추천"]}\n메일 발송: ${rep.emailStatus}`;
+            return;
+          }
         }
+        els.reportContent.textContent = data.error || "시트에서 결과를 확인해 주세요.";
       } catch (e) {
         els.reportContent.textContent = "전송 중 오류가 발생했습니다.";
       }
@@ -768,6 +834,8 @@
       state.turns = [];
       state.currentUserBuf = "";
       state.currentAiBuf = "";
+      state.turnHasRecorded = false;
+      state.lastTurnEndTime = Date.now();
       state.sessionId = makeSessionId();
       state.finishing = false;
       state.timerStarted = false;
@@ -799,7 +867,7 @@
       state.voice = document.getElementById("voiceSelect").value;
       state.gasUrl = document.getElementById("gasUrlInput").value.trim();
       state.token = document.getElementById("tokenInput").value.trim();
-      state.minutes = Math.max(1, parseInt(document.getElementById("minutesInput").value || "15", 10));
+      state.minutes = Math.max(1, parseInt(document.getElementById("minutesInput").value || "15", 10) || 15);
 
       localStorage.setItem(STORAGE.apiKey, state.apiKey);
       localStorage.setItem(STORAGE.model, state.model);
@@ -813,6 +881,7 @@
       loadConfig();
     });
 
+    els.timerText.textContent = `${String(state.minutes).padStart(2, "0")}:00`;
     loadConfig();
   </script>
 </body>
