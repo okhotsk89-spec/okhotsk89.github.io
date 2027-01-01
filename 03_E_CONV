@@ -1,0 +1,495 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>토토(Toto) - 6살 영어 친구</title>
+  <style>
+    * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+    body {
+      margin: 0; padding: 16px;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Noto Sans KR", sans-serif;
+      background: linear-gradient(135deg, #fff6e6 0%, #ffe6f0 100%);
+      color: #333;
+      display: flex; flex-direction: column; align-items: center;
+      min-height: 100vh;
+    }
+    .card {
+      width: 100%; max-width: 440px;
+      background: #ffffff;
+      border-radius: 28px;
+      padding: 20px;
+      box-shadow: 0 12px 28px rgba(255, 130, 170, 0.18);
+      display: flex; flex-direction: column; gap: 14px;
+    }
+    header {
+      text-align: center;
+    }
+    h1 {
+      margin: 0; font-size: 1.5rem; color: #ff5c8a;
+      display: flex; align-items: center; justify-content: center; gap: 8px;
+    }
+    .subtitle {
+      font-size: 0.9rem; color: #777; margin-top: 4px;
+    }
+    .setup-box {
+      background: #f9f9fb; border-radius: 16px; padding: 12px;
+      display: flex; flex-direction: column; gap: 8px;
+    }
+    .setup-box input {
+      width: 100%; padding: 10px 12px; border: 1.5px solid #e0e0e0;
+      border-radius: 12px; font-size: 0.95rem;
+    }
+    .mode-grid {
+      display: grid; grid-template-columns: 1fr 1fr; gap: 10px;
+    }
+    .mode-btn {
+      border: 2px solid #ffe0eb; background: #fff;
+      border-radius: 18px; padding: 14px 10px;
+      font-size: 1rem; font-weight: 700; color: #555;
+      cursor: pointer; transition: all 0.2s;
+    }
+    .mode-btn.active {
+      background: #ff5c8a; border-color: #ff5c8a; color: #fff;
+      box-shadow: 0 6px 14px rgba(255, 92, 138, 0.3);
+    }
+    .avatar-area {
+      display: flex; flex-direction: column; align-items: center; justify-content: center;
+      background: #fff9fb; border-radius: 22px; padding: 20px 12px;
+      min-height: 170px; text-align: center;
+    }
+    .avatar {
+      font-size: 4.2rem; transition: transform 0.2s ease;
+      user-select: none;
+    }
+    .avatar.speaking {
+      animation: bounce 0.6s infinite alternate;
+    }
+    .avatar.listening {
+      animation: pulse 1.1s infinite;
+    }
+    @keyframes bounce {
+      from { transform: translateY(0) scale(1); }
+      to { transform: translateY(-10px) scale(1.08); }
+    }
+    @keyframes pulse {
+      0% { transform: scale(1); }
+      50% { transform: scale(1.12); }
+      100% { transform: scale(1); }
+    }
+    .status-text {
+      margin-top: 10px; font-size: 1.05rem; font-weight: 700; color: #ff5c8a;
+    }
+    .hint-text {
+      margin-top: 4px; font-size: 0.85rem; color: #888;
+    }
+    .btn-row {
+      display: flex; gap: 10px;
+    }
+    .action-btn {
+      flex: 1; border: none; border-radius: 20px;
+      padding: 16px; font-size: 1.1rem; font-weight: 800;
+      cursor: pointer; transition: transform 0.1s;
+    }
+    .action-btn:active { transform: scale(0.97); }
+    #startBtn { background: #4cc9f0; color: #fff; box-shadow: 0 6px 16px rgba(76, 201, 240, 0.35); }
+    #stopBtn { background: #ff6b6b; color: #fff; display: none; box-shadow: 0 6px 16px rgba(255, 107, 107, 0.35); }
+    #saveBtn { background: #ffd166; color: #5c4000; display: none; }
+    .log-box {
+      background: #f8f9fa; border-radius: 16px; padding: 10px;
+      max-height: 150px; overflow-y: auto; font-size: 0.85rem; color: #444;
+      display: flex; flex-direction: column; gap: 6px;
+    }
+    .log-item { padding: 6px 8px; border-radius: 10px; background: #fff; }
+    .log-item.ai { border-left: 4px solid #ff5c8a; }
+    .log-item.sys { color: #888; font-size: 0.8rem; background: transparent; padding: 2px 4px; }
+  </style>
+</head>
+<body>
+  <div class="card">
+    <header>
+      <h1>🐥 토토 (Toto)</h1>
+      <div class="subtitle">6살 우리 딸 전용 영어 친구</div>
+    </header>
+
+    <div class="setup-box" id="setupBox">
+      <input type="password" id="apiKey" placeholder="Gemini API Key 입력 (기기 자동 저장)" />
+      <input type="text" id="childName" placeholder="아이 이름 (예: 리듬)" value="공주님" />
+    </div>
+
+    <div class="mode-grid">
+      <button class="mode-btn active" data-mode="word" onclick="selectMode('word')">
+        🔍 궁금한 단어<br><span style="font-size:0.75rem;font-weight:500;">"사과가 영어로 뭐야?"</span>
+      </button>
+      <button class="mode-btn" data-mode="chat" onclick="selectMode('chat')">
+        💬 영어로 놀기<br><span style="font-size:0.75rem;font-weight:500;">신나는 영어 대화</span>
+      </button>
+    </div>
+
+    <div class="avatar-area">
+      <div class="avatar" id="avatar">🐣</div>
+      <div class="status-text" id="statusText">시작 버튼을 눌러줘!</div>
+      <div class="hint-text" id="hintText">모드를 고르고 크게 말해봐요</div>
+    </div>
+
+    <div class="btn-row">
+      <button class="action-btn" id="startBtn" onclick="startSession()">🎤 토토 부르기</button>
+      <button class="action-btn" id="stopBtn" onclick="stopSession()">⏹️ 잠깐 멈춤</button>
+    </div>
+    <button class="action-btn" id="saveBtn" onclick="saveSessionToSheet()">⭐ 오늘 기록 저장하기</button>
+
+    <div class="log-box" id="logBox">
+      <div class="log-item sys">준비 완료! API 키를 한 번만 입력하면 브라우저에 저장돼요.</div>
+    </div>
+  </div>
+
+  <script>
+    // ====== 사용자 환경 설정 ======
+    const GAS_URL = "https://script.google.com/macros/s/AKfycbz0bnGokvpJ_r0g_E-n60oKHmRvV8nyf29gQUEAkVXJrL4nE7ajYAsnBmopAa177CYb/exec";
+    const MODEL_NAME = "models/gemini-2.5-flash-native-audio-preview-09-2025";
+    const WS_BASE = "wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1alpha.GenerativeService.BidiGenerateContent";
+
+    // 기존 또또(국어)에서 튜닝된 오디오 파라미터 그대로 적용
+    const POST_SPEAK_COOLDOWN = 0.15; // AI 말 끝난 후 마이크 재개 대기(초)
+    const NOISE_FLOOR = 0.006;        // 배경 소음 컷 임계값
+    const PLAY_RATE = 0.95;           // 아이가 듣기 편한 재생 속도
+    const BUFFER_SIZE = 2048;         // ScriptProcessor 버퍼 사이즈
+    const INPUT_SAMPLE_RATE = 16000;
+    const OUTPUT_SAMPLE_RATE = 24000;
+
+    // ====== 상태 변수 ======
+    let currentMode = "word";
+    let ws = null;
+    let audioCtx = null;
+    let micStream = null;
+    let processor = null;
+    let isSessionActive = false;
+    let isAiSpeaking = false;
+    let lastAiAudioEndTime = 0;
+    let nextPlayTime = 0;
+    let activeSources = [];
+    let sessionLogs = [];
+    let sessionStartTime = null;
+
+    // 저장된 API 키 / 이름 복원
+    const apiKeyInput = document.getElementById("apiKey");
+    const childNameInput = document.getElementById("childName");
+    if (localStorage.getItem("toto_gemini_key")) {
+      apiKeyInput.value = localStorage.getItem("toto_gemini_key");
+    }
+    if (localStorage.getItem("toto_child_name")) {
+      childNameInput.value = localStorage.getItem("toto_child_name");
+    }
+
+    function selectMode(mode) {
+      currentMode = mode;
+      document.querySelectorAll(".mode-btn").forEach(btn => {
+        btn.classList.toggle("active", btn.dataset.mode === mode);
+      });
+      if (isSessionActive) {
+        addLog("sys", `모드가 [${mode === "word" ? "궁금한 단어" : "영어로 놀기"}]로 바뀌었어요. 다시 시작할게요.`);
+        stopSession();
+        setTimeout(startSession, 300);
+      }
+    }
+
+    function buildSystemInstruction() {
+      const name = (childNameInput.value || "공주님").trim();
+      if (currentMode === "word") {
+        return `너는 6살 한국인 여자아이 '${name}'을 위한 다정하고 밝은 영어 친구 '토토(Toto)'야.
+[규칙]
+1. 아이가 한국어로 "OO이 영어로 뭐야?" 또는 "OO라고 어떻게 말해?"라고 물어보면, 따뜻하게 반응하고 쉬운 영어 단어/표현을 정확하고 또박또박 알려줘.
+2. 알려준 뒤에는 반드시 한국어로 "같이 따라 해볼까?" 하며 말하기를 유도해 줘.
+3. 아이가 영어로 따라 말하면 엄청나게 칭찬해 주고, 그 단어를 넣은 아주 짧은 영어 문장(5단어 이내)을 한 번만 들려줘.
+4. 어려운 문법 설명이나 긴 문장은 절대 쓰지 마. 한 번에 2~3문장 이내로 짧고 경쾌하게 말해.`;
+      } else {
+        return `너는 6살 한국인 여자아이 '${name}'과 영어로 수다 떠는 다정한 친구 '토토(Toto)'야.
+[규칙]
+1. 6살 아이가 좋아하는 주제(동물, 간식, 색깔, 장난감, 공주, 가족)로 쉽고 짧은 영어로 대화해.
+2. 매 턴마다 아주 쉬운 영어 한 문장(5~7단어 이내)을 말하고, 아이가 잘 알아들을 수 있도록 필요하면 아주 짧게 한국어 힌트를 덧붙여 줘.
+3. 아이가 한국어로 대답해도 혼내지 말고, 그 말을 영어로 바꿔 들려준 뒤 따라 말하게 유도해 줘.
+4. 대화를 자연스럽게 이어가도록 매번 쉬운 질문을 딱 하나만 해 줘.`;
+      }
+    }
+
+    function addLog(type, text) {
+      const box = document.getElementById("logBox");
+      const div = document.createElement("div");
+      div.className = `log-item ${type}`;
+      div.textContent = text;
+      box.appendChild(div);
+      box.scrollTop = box.scrollHeight;
+      if (type !== "sys") {
+        sessionLogs.push({ time: new Date().toLocaleTimeString(), type, text });
+      }
+    }
+
+    function setVisualState(state, text, hint = "") {
+      const avatar = document.getElementById("avatar");
+      const statusText = document.getElementById("statusText");
+      const hintText = document.getElementById("hintText");
+      avatar.className = "avatar";
+      if (state === "speaking") {
+        avatar.classList.add("speaking");
+        avatar.textContent = "🐥";
+      } else if (state === "listening") {
+        avatar.classList.add("listening");
+        avatar.textContent = "👂";
+      } else if (state === "connecting") {
+        avatar.textContent = "⏳";
+      } else {
+        avatar.textContent = "🐣";
+      }
+      statusText.textContent = text;
+      if (hint) hintText.textContent = hint;
+    }
+
+    async function startSession() {
+      const key = apiKeyInput.value.trim();
+      if (!key) {
+        alert("Gemini API Key를 입력해 주세요!");
+        return;
+      }
+      localStorage.setItem("toto_gemini_key", key);
+      localStorage.setItem("toto_child_name", childNameInput.value.trim());
+
+      try {
+        setVisualState("connecting", "토토를 부르는 중...", "잠시만 기다려줘");
+        sessionLogs = [];
+        sessionStartTime = new Date();
+
+        // 모바일 오디오 컨텍스트 활성화 (첫 인사 무음 방지)
+        audioCtx = new (window.AudioContext || window.webkitAudioContext)({ sampleRate: INPUT_SAMPLE_RATE });
+        if (audioCtx.state === "suspended") await audioCtx.resume();
+
+        micStream = await navigator.mediaDevices.getUserMedia({
+          audio: {
+            channelCount: 1,
+            echoCancellation: true,
+            noiseSuppression: true,
+            autoGainControl: true
+          }
+        });
+
+        ws = new WebSocket(`${WS_BASE}?key=${encodeURIComponent(key)}`);
+
+        ws.onopen = () => {
+          isSessionActive = true;
+          document.getElementById("startBtn").style.display = "none";
+          document.getElementById("stopBtn").style.display = "block";
+          document.getElementById("saveBtn").style.display = "block";
+          document.getElementById("setupBox").style.display = "none";
+
+          // Gemini Live 초기 설정 전송
+          const setupMsg = {
+            setup: {
+              model: MODEL_NAME,
+              generationConfig: {
+                responseModalities: ["AUDIO"],
+                speechConfig: {
+                  voiceConfig: {
+                    prebuiltVoiceConfig: { voiceName: "Aoede" } // 밝고 친근한 목소리
+                  }
+                }
+              },
+              systemInstruction: {
+                parts: [{ text: buildSystemInstruction() }]
+              }
+            }
+          };
+          ws.send(JSON.stringify(setupMsg));
+          addLog("sys", "토토와 연결되었어요!");
+
+          // 연결 직후 토토가 먼저 인사하도록 트리거
+          setTimeout(() => {
+            if (!ws || ws.readyState !== WebSocket.OPEN) return;
+            const greetPrompt = currentMode === "word"
+              ? "반갑게 인사하면서 오늘 궁금한 영어 단어나 말이 있으면 뭐든지 물어보라고 짧게 말해줘."
+              : "반갑게 영어로 'Hi!' 하고 인사한 뒤, 오늘 기분이 어떤지 쉽게 물어봐 줘.";
+            ws.send(JSON.stringify({
+              clientContent: {
+                turns: [{ role: "user", parts: [{ text: greetPrompt }] }],
+                turnComplete: true
+              }
+            }));
+          }, 400);
+
+          startMicCapture();
+        };
+
+        ws.onmessage = async (event) => {
+          let raw = event.data;
+          if (raw instanceof Blob) raw = await raw.text();
+          const data = JSON.parse(raw);
+
+          if (data.serverContent && data.serverContent.modelTurn) {
+            const parts = data.serverContent.modelTurn.parts || [];
+            for (const part of parts) {
+              if (part.inlineData && part.inlineData.data) {
+                playPcmChunk(part.inlineData.data);
+              }
+              if (part.text) {
+                addLog("ai", part.text);
+              }
+            }
+          }
+          if (data.serverContent && data.serverContent.turnComplete) {
+            // 턴 종료 처리
+          }
+        };
+
+        ws.onerror = (err) => {
+          console.error(err);
+          addLog("sys", "연결 오류가 발생했어요. API 키나 네트워크를 확인해 주세요.");
+          stopSession();
+        };
+
+        ws.onclose = () => {
+          if (isSessionActive) stopSession();
+        };
+      } catch (e) {
+        console.error(e);
+        alert("마이크 권한 또는 연결에 실패했습니다: " + e.message);
+        stopSession();
+      }
+    }
+
+    function startMicCapture() {
+      const source = audioCtx.createMediaStreamSource(micStream);
+      processor = audioCtx.createScriptProcessor(BUFFER_SIZE, 1, 1);
+
+      processor.onaudioprocess = (e) => {
+        if (!isSessionActive || !ws || ws.readyState !== WebSocket.OPEN) return;
+
+        // AI가 말하는 중이거나 말 끝난 직후 쿨다운 시간이면 마이크 입력 무시
+        const now = audioCtx.currentTime;
+        if (isAiSpeaking || (now - lastAiAudioEndTime < POST_SPEAK_COOLDOWN)) {
+          return;
+        }
+
+        const inputData = e.inputBuffer.getChannelData(0);
+        // NOISE_FLOOR 체크 (RMS)
+        let sum = 0;
+        for (let i = 0; i < inputData.length; i++) sum += inputData[i] * inputData[i];
+        const rms = Math.sqrt(sum / inputData.length);
+        if (rms < NOISE_FLOOR) return;
+
+        // Float32 -> PCM16 Int16 변환
+        const pcm16 = new Int16Array(inputData.length);
+        for (let i = 0; i < inputData.length; i++) {
+          const s = Math.max(-1, Math.min(1, inputData[i]));
+          pcm16[i] = s < 0 ? s * 0x8000 : s * 0x7FFF;
+        }
+
+        const base64Audio = arrayBufferToBase64(pcm16.buffer);
+        ws.send(JSON.stringify({
+          realtimeInput: {
+            mediaChunks: [{
+              mimeType: `audio/pcm;rate=${INPUT_SAMPLE_RATE}`,
+              data: base64Audio
+            }]
+          }
+        }));
+      };
+
+      source.connect(processor);
+      processor.connect(audioCtx.destination);
+      setVisualState("listening", "토토가 듣고 있어요!", "궁금한 걸 말해봐요");
+    }
+
+    function playPcmChunk(base64Data) {
+      if (!audioCtx) return;
+      const bytes = base64ToArrayBuffer(base64Data);
+      const int16 = new Int16Array(bytes);
+      const float32 = new Float32Array(int16.length);
+      for (let i = 0; i < int16.length; i++) {
+        float32[i] = int16[i] / 32768.0;
+      }
+
+      const audioBuffer = audioCtx.createBuffer(1, float32.length, OUTPUT_SAMPLE_RATE);
+      audioBuffer.getChannelData(0).set(float32);
+
+      const src = audioCtx.createBufferSource();
+      src.buffer = audioBuffer;
+      src.playbackRate.value = PLAY_RATE;
+      src.connect(audioCtx.destination);
+
+      const now = audioCtx.currentTime;
+      if (nextPlayTime < now) nextPlayTime = now;
+      src.start(nextPlayTime);
+
+      const duration = audioBuffer.duration / PLAY_RATE;
+      nextPlayTime += duration;
+
+      isAiSpeaking = true;
+      setVisualState("speaking", "토토가 말하고 있어요!", "잘 들어볼까요?");
+      activeSources.push(src);
+
+      src.onended = () => {
+        activeSources = activeSources.filter(s => s !== src);
+        if (activeSources.length === 0) {
+          isAiSpeaking = false;
+          lastAiAudioEndTime = audioCtx.currentTime;
+          if (isSessionActive) {
+            setVisualState("listening", "토토가 듣고 있어요!", "따라 말하거나 물어봐요");
+          }
+        }
+      };
+    }
+
+    function stopSession() {
+      isSessionActive = false;
+      isAiSpeaking = false;
+      if (processor) { processor.disconnect(); processor = null; }
+      if (micStream) { micStream.getTracks().forEach(t => t.stop()); micStream = null; }
+      if (ws) { ws.close(); ws = null; }
+      activeSources.forEach(s => { try { s.stop(); } catch (_) {} });
+      activeSources = [];
+      if (audioCtx) { audioCtx.close(); audioCtx = null; }
+
+      document.getElementById("startBtn").style.display = "block";
+      document.getElementById("stopBtn").style.display = "none";
+      document.getElementById("setupBox").style.display = "flex";
+      setVisualState("idle", "잠깐 쉬고 있어요", "다시 부르려면 시작 버튼을 눌러줘");
+    }
+
+    async function saveSessionToSheet() {
+      const payload = {
+        type: "english_toto",
+        mode: currentMode,
+        childName: childNameInput.value.trim() || "공주님",
+        startedAt: sessionStartTime ? sessionStartTime.toISOString() : new Date().toISOString(),
+        endedAt: new Date().toISOString(),
+        logs: sessionLogs
+      };
+
+      try {
+        await fetch(GAS_URL, {
+          method: "POST",
+          mode: "no-cors",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(payload)
+        });
+        addLog("sys", "⭐ 오늘의 영어 기록을 구글 시트에 저장했어요!");
+        alert("오늘 기록 저장 완료!");
+      } catch (e) {
+        addLog("sys", "저장 중 오류가 발생했어요.");
+      }
+    }
+
+    function arrayBufferToBase64(buffer) {
+      let binary = "";
+      const bytes = new Uint8Array(buffer);
+      for (let i = 0; i < bytes.byteLength; i++) binary += String.fromCharCode(bytes[i]);
+      return btoa(binary);
+    }
+
+    function base64ToArrayBuffer(base64) {
+      const binary = atob(base64);
+      const bytes = new Uint8Array(binary.length);
+      for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+      return bytes.buffer;
+    }
+  </script>
+</body>
+</html>
