@@ -79,7 +79,7 @@
     #saveBtn { background: #ffd166; color: #5c4000; display: none; }
     .log-box {
       background: #f8f9fa; border-radius: 16px; padding: 10px;
-      max-height: 170px; overflow-y: auto; font-size: 0.84rem; color: #444;
+      max-height: 180px; overflow-y: auto; font-size: 0.84rem; color: #444;
       display: flex; flex-direction: column; gap: 6px;
     }
     .log-item { padding: 6px 8px; border-radius: 10px; background: #fff; word-break: break-word; }
@@ -228,6 +228,13 @@
       if (hint) hintText.textContent = hint;
     }
 
+    function setControlsForActiveSession(active) {
+      document.getElementById("startBtn").style.display = active ? "none" : "block";
+      document.getElementById("turnDoneBtn").style.display = active ? "block" : "none";
+      document.getElementById("stopBtn").style.display = active ? "block" : "none";
+      document.getElementById("setupBox").style.display = active ? "none" : "flex";
+    }
+
     async function startSession() {
       const key = apiKeyInput.value.trim();
       if (!key) {
@@ -261,11 +268,8 @@
 
         ws.onopen = () => {
           isSessionActive = true;
-          document.getElementById("startBtn").style.display = "none";
-          document.getElementById("turnDoneBtn").style.display = "block";
-          document.getElementById("stopBtn").style.display = "block";
+          setControlsForActiveSession(true);
           document.getElementById("saveBtn").style.display = "block";
-          document.getElementById("setupBox").style.display = "none";
 
           ws.send(JSON.stringify({
             setup: {
@@ -321,8 +325,11 @@
 
         ws.onclose = (event) => {
           addLog("sys", `연결 종료 (code=${event.code}, reason=${event.reason || "없음"})`);
+          cleanupMediaAndSocketOnly();
           if (!isManualStop && isSessionActive) {
-            stopSession();
+            isSessionActive = false;
+            setControlsForActiveSession(false);
+            setVisualState("idle", "연결이 끊겼어요", "다시 '토토 부르기'를 눌러 이어가세요");
           }
         };
       } catch (e) {
@@ -405,7 +412,6 @@
         for (let i = 0; i < inputData.length; i++) sum += inputData[i] * inputData[i];
         const rms = Math.sqrt(sum / inputData.length);
 
-        // NOISE_FLOOR 기준을 약간 완화해 6살 아이의 짧은 발화도 전송
         if (rms < NOISE_FLOOR * 0.45) return;
 
         const pcm16k = downsampleTo16k(inputData, audioCtx.sampleRate);
@@ -436,14 +442,17 @@
     }
 
     function finishUserTurn() {
-      if (!ws || ws.readyState !== WebSocket.OPEN) return;
+      if (!ws || ws.readyState !== WebSocket.OPEN) {
+        addLog("sys", "연결이 닫혀 있어 신호를 보낼 수 없어요.");
+        return;
+      }
       ws.send(JSON.stringify({
-        clientContent: {
-          turnComplete: true
+        realtimeInput: {
+          audioStreamEnd: true
         }
       }));
       setVisualState("connecting", "토토가 생각 중...", "조금만 기다려줘");
-      addLog("sys", "말하기 완료 신호를 보냈어요.");
+      addLog("sys", "말하기 완료 신호(audioStreamEnd)를 보냈어요.");
     }
 
     function playPcmChunk(base64Data) {
@@ -486,21 +495,26 @@
       };
     }
 
-    function stopSession() {
-      isManualStop = true;
-      isSessionActive = false;
+    function cleanupMediaAndSocketOnly() {
       isAiSpeaking = false;
-      if (processor) { processor.disconnect(); processor = null; }
+      if (processor) { try { processor.disconnect(); } catch (_) {} processor = null; }
       if (micStream) { micStream.getTracks().forEach(t => t.stop()); micStream = null; }
-      if (ws) { try { ws.close(); } catch (_) {} ws = null; }
+      if (ws) {
+        const socket = ws;
+        ws = null;
+        socket.onclose = null;
+        try { socket.close(); } catch (_) {}
+      }
       activeSources.forEach(s => { try { s.stop(); } catch (_) {} });
       activeSources = [];
       if (audioCtx) { audioCtx.close().catch(() => {}); audioCtx = null; }
+    }
 
-      document.getElementById("startBtn").style.display = "block";
-      document.getElementById("turnDoneBtn").style.display = "none";
-      document.getElementById("stopBtn").style.display = "none";
-      document.getElementById("setupBox").style.display = "flex";
+    function stopSession() {
+      isManualStop = true;
+      isSessionActive = false;
+      cleanupMediaAndSocketOnly();
+      setControlsForActiveSession(false);
       setVisualState("idle", "잠깐 쉬고 있어요", "다시 부르려면 시작 버튼을 눌러줘");
     }
 
