@@ -22,16 +22,12 @@
       box-shadow: 0 12px 28px rgba(255, 130, 170, 0.18);
       display: flex; flex-direction: column; gap: 14px;
     }
-    header {
-      text-align: center;
-    }
+    header { text-align: center; }
     h1 {
       margin: 0; font-size: 1.5rem; color: #ff5c8a;
       display: flex; align-items: center; justify-content: center; gap: 8px;
     }
-    .subtitle {
-      font-size: 0.9rem; color: #777; margin-top: 4px;
-    }
+    .subtitle { font-size: 0.9rem; color: #777; margin-top: 4px; }
     .setup-box {
       background: #f9f9fb; border-radius: 16px; padding: 12px;
       display: flex; flex-direction: column; gap: 8px;
@@ -40,9 +36,7 @@
       width: 100%; padding: 10px 12px; border: 1.5px solid #e0e0e0;
       border-radius: 12px; font-size: 0.95rem;
     }
-    .mode-grid {
-      display: grid; grid-template-columns: 1fr 1fr; gap: 10px;
-    }
+    .mode-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
     .mode-btn {
       border: 2px solid #ffe0eb; background: #fff;
       border-radius: 18px; padding: 14px 10px;
@@ -58,16 +52,9 @@
       background: #fff9fb; border-radius: 22px; padding: 20px 12px;
       min-height: 170px; text-align: center;
     }
-    .avatar {
-      font-size: 4.2rem; transition: transform 0.2s ease;
-      user-select: none;
-    }
-    .avatar.speaking {
-      animation: bounce 0.6s infinite alternate;
-    }
-    .avatar.listening {
-      animation: pulse 1.1s infinite;
-    }
+    .avatar { font-size: 4.2rem; transition: transform 0.2s ease; user-select: none; }
+    .avatar.speaking { animation: bounce 0.6s infinite alternate; }
+    .avatar.listening { animation: pulse 1.1s infinite; }
     @keyframes bounce {
       from { transform: translateY(0) scale(1); }
       to { transform: translateY(-10px) scale(1.08); }
@@ -77,32 +64,28 @@
       50% { transform: scale(1.12); }
       100% { transform: scale(1); }
     }
-    .status-text {
-      margin-top: 10px; font-size: 1.05rem; font-weight: 700; color: #ff5c8a;
-    }
-    .hint-text {
-      margin-top: 4px; font-size: 0.85rem; color: #888;
-    }
-    .btn-row {
-      display: flex; gap: 10px;
-    }
+    .status-text { margin-top: 10px; font-size: 1.05rem; font-weight: 700; color: #ff5c8a; }
+    .hint-text { margin-top: 4px; font-size: 0.85rem; color: #888; }
+    .btn-row { display: flex; gap: 10px; }
     .action-btn {
       flex: 1; border: none; border-radius: 20px;
-      padding: 16px; font-size: 1.1rem; font-weight: 800;
+      padding: 15px 12px; font-size: 1.05rem; font-weight: 800;
       cursor: pointer; transition: transform 0.1s;
     }
     .action-btn:active { transform: scale(0.97); }
     #startBtn { background: #4cc9f0; color: #fff; box-shadow: 0 6px 16px rgba(76, 201, 240, 0.35); }
+    #turnDoneBtn { background: #7b61ff; color: #fff; display: none; box-shadow: 0 6px 16px rgba(123, 97, 255, 0.3); }
     #stopBtn { background: #ff6b6b; color: #fff; display: none; box-shadow: 0 6px 16px rgba(255, 107, 107, 0.35); }
     #saveBtn { background: #ffd166; color: #5c4000; display: none; }
     .log-box {
       background: #f8f9fa; border-radius: 16px; padding: 10px;
-      max-height: 150px; overflow-y: auto; font-size: 0.85rem; color: #444;
+      max-height: 170px; overflow-y: auto; font-size: 0.84rem; color: #444;
       display: flex; flex-direction: column; gap: 6px;
     }
-    .log-item { padding: 6px 8px; border-radius: 10px; background: #fff; }
+    .log-item { padding: 6px 8px; border-radius: 10px; background: #fff; word-break: break-word; }
     .log-item.ai { border-left: 4px solid #ff5c8a; }
-    .log-item.sys { color: #888; font-size: 0.8rem; background: transparent; padding: 2px 4px; }
+    .log-item.user { border-left: 4px solid #4cc9f0; }
+    .log-item.sys { color: #777; font-size: 0.78rem; background: transparent; padding: 2px 4px; }
   </style>
 </head>
 <body>
@@ -134,7 +117,8 @@
 
     <div class="btn-row">
       <button class="action-btn" id="startBtn" onclick="startSession()">🎤 토토 부르기</button>
-      <button class="action-btn" id="stopBtn" onclick="stopSession()">⏹️ 잠깐 멈춤</button>
+      <button class="action-btn" id="turnDoneBtn" onclick="finishUserTurn()">✅ 말 다 했어요</button>
+      <button class="action-btn" id="stopBtn" onclick="stopSession()">⏹️ 멈춤</button>
     </div>
     <button class="action-btn" id="saveBtn" onclick="saveSessionToSheet()">⭐ 오늘 기록 저장하기</button>
 
@@ -149,11 +133,11 @@
     const MODEL_NAME = "models/gemini-2.5-flash-native-audio-preview-09-2025";
     const WS_BASE = "wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1alpha.GenerativeService.BidiGenerateContent";
 
-    // 기존 또또(국어)에서 튜닝된 오디오 파라미터 그대로 적용
-    const POST_SPEAK_COOLDOWN = 0.15; // AI 말 끝난 후 마이크 재개 대기(초)
-    const NOISE_FLOOR = 0.006;        // 배경 소음 컷 임계값
-    const PLAY_RATE = 0.95;           // 아이가 듣기 편한 재생 속도
-    const BUFFER_SIZE = 2048;         // ScriptProcessor 버퍼 사이즈
+    // 기존 또또(국어) 튜닝 파라미터 유지
+    const POST_SPEAK_COOLDOWN = 0.15;
+    const NOISE_FLOOR = 0.006;
+    const PLAY_RATE = 0.95;
+    const BUFFER_SIZE = 2048;
     const INPUT_SAMPLE_RATE = 16000;
     const OUTPUT_SAMPLE_RATE = 24000;
 
@@ -170,8 +154,9 @@
     let activeSources = [];
     let sessionLogs = [];
     let sessionStartTime = null;
+    let sentAudioChunks = 0;
+    let isManualStop = false;
 
-    // 저장된 API 키 / 이름 복원
     const apiKeyInput = document.getElementById("apiKey");
     const childNameInput = document.getElementById("childName");
     if (localStorage.getItem("toto_gemini_key")) {
@@ -187,7 +172,7 @@
         btn.classList.toggle("active", btn.dataset.mode === mode);
       });
       if (isSessionActive) {
-        addLog("sys", `모드가 [${mode === "word" ? "궁금한 단어" : "영어로 놀기"}]로 바뀌었어요. 다시 시작할게요.`);
+        addLog("sys", `모드가 [${mode === "word" ? "궁금한 단어" : "영어로 놀기"}]로 바뀌었어요. 다시 연결할게요.`);
         stopSession();
         setTimeout(startSession, 300);
       }
@@ -202,14 +187,13 @@
 2. 알려준 뒤에는 반드시 한국어로 "같이 따라 해볼까?" 하며 말하기를 유도해 줘.
 3. 아이가 영어로 따라 말하면 엄청나게 칭찬해 주고, 그 단어를 넣은 아주 짧은 영어 문장(5단어 이내)을 한 번만 들려줘.
 4. 어려운 문법 설명이나 긴 문장은 절대 쓰지 마. 한 번에 2~3문장 이내로 짧고 경쾌하게 말해.`;
-      } else {
-        return `너는 6살 한국인 여자아이 '${name}'과 영어로 수다 떠는 다정한 친구 '토토(Toto)'야.
+      }
+      return `너는 6살 한국인 여자아이 '${name}'과 영어로 수다 떠는 다정한 친구 '토토(Toto)'야.
 [규칙]
 1. 6살 아이가 좋아하는 주제(동물, 간식, 색깔, 장난감, 공주, 가족)로 쉽고 짧은 영어로 대화해.
 2. 매 턴마다 아주 쉬운 영어 한 문장(5~7단어 이내)을 말하고, 아이가 잘 알아들을 수 있도록 필요하면 아주 짧게 한국어 힌트를 덧붙여 줘.
 3. 아이가 한국어로 대답해도 혼내지 말고, 그 말을 영어로 바꿔 들려준 뒤 따라 말하게 유도해 줘.
 4. 대화를 자연스럽게 이어가도록 매번 쉬운 질문을 딱 하나만 해 줘.`;
-      }
     }
 
     function addLog(type, text) {
@@ -219,7 +203,7 @@
       div.textContent = text;
       box.appendChild(div);
       box.scrollTop = box.scrollHeight;
-      if (type !== "sys") {
+      if (type === "ai" || type === "user") {
         sessionLogs.push({ time: new Date().toLocaleTimeString(), type, text });
       }
     }
@@ -254,12 +238,14 @@
       localStorage.setItem("toto_child_name", childNameInput.value.trim());
 
       try {
+        isManualStop = false;
         setVisualState("connecting", "토토를 부르는 중...", "잠시만 기다려줘");
         sessionLogs = [];
         sessionStartTime = new Date();
+        nextPlayTime = 0;
+        lastAiAudioEndTime = 0;
 
-        // 모바일 오디오 컨텍스트 활성화 (첫 인사 무음 방지)
-        audioCtx = new (window.AudioContext || window.webkitAudioContext)({ sampleRate: INPUT_SAMPLE_RATE });
+        audioCtx = new (window.AudioContext || window.webkitAudioContext)();
         if (audioCtx.state === "suspended") await audioCtx.resume();
 
         micStream = await navigator.mediaDevices.getUserMedia({
@@ -276,19 +262,19 @@
         ws.onopen = () => {
           isSessionActive = true;
           document.getElementById("startBtn").style.display = "none";
+          document.getElementById("turnDoneBtn").style.display = "block";
           document.getElementById("stopBtn").style.display = "block";
           document.getElementById("saveBtn").style.display = "block";
           document.getElementById("setupBox").style.display = "none";
 
-          // Gemini Live 초기 설정 전송
-          const setupMsg = {
+          ws.send(JSON.stringify({
             setup: {
               model: MODEL_NAME,
               generationConfig: {
                 responseModalities: ["AUDIO"],
                 speechConfig: {
                   voiceConfig: {
-                    prebuiltVoiceConfig: { voiceName: "Aoede" } // 밝고 친근한 목소리
+                    prebuiltVoiceConfig: { voiceName: "Aoede" }
                   }
                 }
               },
@@ -296,11 +282,10 @@
                 parts: [{ text: buildSystemInstruction() }]
               }
             }
-          };
-          ws.send(JSON.stringify(setupMsg));
-          addLog("sys", "토토와 연결되었어요!");
+          }));
 
-          // 연결 직후 토토가 먼저 인사하도록 트리거
+          addLog("sys", `토토와 연결되었어요! (입력 sr=${audioCtx.sampleRate}Hz)`);
+
           setTimeout(() => {
             if (!ws || ws.readyState !== WebSocket.OPEN) return;
             const greetPrompt = currentMode === "word"
@@ -320,32 +305,25 @@
         ws.onmessage = async (event) => {
           let raw = event.data;
           if (raw instanceof Blob) raw = await raw.text();
-          const data = JSON.parse(raw);
-
-          if (data.serverContent && data.serverContent.modelTurn) {
-            const parts = data.serverContent.modelTurn.parts || [];
-            for (const part of parts) {
-              if (part.inlineData && part.inlineData.data) {
-                playPcmChunk(part.inlineData.data);
-              }
-              if (part.text) {
-                addLog("ai", part.text);
-              }
-            }
+          let data;
+          try {
+            data = JSON.parse(raw);
+          } catch (_) {
+            return;
           }
-          if (data.serverContent && data.serverContent.turnComplete) {
-            // 턴 종료 처리
-          }
+          handleServerMessage(data);
         };
 
         ws.onerror = (err) => {
           console.error(err);
-          addLog("sys", "연결 오류가 발생했어요. API 키나 네트워크를 확인해 주세요.");
-          stopSession();
+          addLog("sys", "WebSocket 오류가 발생했어요.");
         };
 
-        ws.onclose = () => {
-          if (isSessionActive) stopSession();
+        ws.onclose = (event) => {
+          addLog("sys", `연결 종료 (code=${event.code}, reason=${event.reason || "없음"})`);
+          if (!isManualStop && isSessionActive) {
+            stopSession();
+          }
         };
       } catch (e) {
         console.error(e);
@@ -354,47 +332,118 @@
       }
     }
 
+    function handleServerMessage(data) {
+      const sc = data.serverContent;
+      if (!sc) return;
+
+      if (sc.interrupted) {
+        activeSources.forEach(s => { try { s.stop(); } catch (_) {} });
+        activeSources = [];
+        isAiSpeaking = false;
+        nextPlayTime = audioCtx ? audioCtx.currentTime : 0;
+        if (isSessionActive) {
+          setVisualState("listening", "토토가 듣고 있어요!", "다시 말해봐요");
+        }
+        return;
+      }
+
+      if (sc.inputTranscription && sc.inputTranscription.text) {
+        addLog("user", sc.inputTranscription.text.trim());
+      }
+
+      if (sc.outputTranscription && sc.outputTranscription.text) {
+        addLog("ai", sc.outputTranscription.text.trim());
+      }
+
+      if (sc.modelTurn && Array.isArray(sc.modelTurn.parts)) {
+        for (const part of sc.modelTurn.parts) {
+          if (part.inlineData && part.inlineData.data) {
+            playPcmChunk(part.inlineData.data);
+          }
+          if (part.text) {
+            addLog("ai", part.text.trim());
+          }
+        }
+      }
+
+      if (sc.turnComplete && activeSources.length === 0) {
+        isAiSpeaking = false;
+        lastAiAudioEndTime = audioCtx ? audioCtx.currentTime : 0;
+        if (isSessionActive) {
+          setVisualState("listening", "토토가 듣고 있어요!", "따라 말하거나 물어봐요");
+        }
+      }
+    }
+
+    function downsampleTo16k(float32, inputSampleRate) {
+      if (inputSampleRate === INPUT_SAMPLE_RATE) return float32;
+      const ratio = inputSampleRate / INPUT_SAMPLE_RATE;
+      const newLength = Math.max(1, Math.round(float32.length / ratio));
+      const result = new Float32Array(newLength);
+      for (let i = 0; i < newLength; i++) {
+        const idx = Math.min(float32.length - 1, Math.round(i * ratio));
+        result[i] = float32[idx];
+      }
+      return result;
+    }
+
     function startMicCapture() {
       const source = audioCtx.createMediaStreamSource(micStream);
       processor = audioCtx.createScriptProcessor(BUFFER_SIZE, 1, 1);
+      sentAudioChunks = 0;
 
       processor.onaudioprocess = (e) => {
         if (!isSessionActive || !ws || ws.readyState !== WebSocket.OPEN) return;
 
-        // AI가 말하는 중이거나 말 끝난 직후 쿨다운 시간이면 마이크 입력 무시
         const now = audioCtx.currentTime;
         if (isAiSpeaking || (now - lastAiAudioEndTime < POST_SPEAK_COOLDOWN)) {
           return;
         }
 
         const inputData = e.inputBuffer.getChannelData(0);
-        // NOISE_FLOOR 체크 (RMS)
         let sum = 0;
         for (let i = 0; i < inputData.length; i++) sum += inputData[i] * inputData[i];
         const rms = Math.sqrt(sum / inputData.length);
-        if (rms < NOISE_FLOOR) return;
 
-        // Float32 -> PCM16 Int16 변환
-        const pcm16 = new Int16Array(inputData.length);
-        for (let i = 0; i < inputData.length; i++) {
-          const s = Math.max(-1, Math.min(1, inputData[i]));
+        // NOISE_FLOOR 기준을 약간 완화해 6살 아이의 짧은 발화도 전송
+        if (rms < NOISE_FLOOR * 0.45) return;
+
+        const pcm16k = downsampleTo16k(inputData, audioCtx.sampleRate);
+        const pcm16 = new Int16Array(pcm16k.length);
+        for (let i = 0; i < pcm16k.length; i++) {
+          const s = Math.max(-1, Math.min(1, pcm16k[i]));
           pcm16[i] = s < 0 ? s * 0x8000 : s * 0x7FFF;
         }
 
-        const base64Audio = arrayBufferToBase64(pcm16.buffer);
         ws.send(JSON.stringify({
           realtimeInput: {
             mediaChunks: [{
               mimeType: `audio/pcm;rate=${INPUT_SAMPLE_RATE}`,
-              data: base64Audio
+              data: arrayBufferToBase64(pcm16.buffer)
             }]
           }
         }));
+
+        sentAudioChunks += 1;
+        if (sentAudioChunks === 1 || sentAudioChunks % 50 === 0) {
+          addLog("sys", `🎙️ 음성 전송 중 (${sentAudioChunks}패킷)`);
+        }
       };
 
       source.connect(processor);
       processor.connect(audioCtx.destination);
       setVisualState("listening", "토토가 듣고 있어요!", "궁금한 걸 말해봐요");
+    }
+
+    function finishUserTurn() {
+      if (!ws || ws.readyState !== WebSocket.OPEN) return;
+      ws.send(JSON.stringify({
+        clientContent: {
+          turnComplete: true
+        }
+      }));
+      setVisualState("connecting", "토토가 생각 중...", "조금만 기다려줘");
+      addLog("sys", "말하기 완료 신호를 보냈어요.");
     }
 
     function playPcmChunk(base64Data) {
@@ -429,7 +478,7 @@
         activeSources = activeSources.filter(s => s !== src);
         if (activeSources.length === 0) {
           isAiSpeaking = false;
-          lastAiAudioEndTime = audioCtx.currentTime;
+          lastAiAudioEndTime = audioCtx ? audioCtx.currentTime : 0;
           if (isSessionActive) {
             setVisualState("listening", "토토가 듣고 있어요!", "따라 말하거나 물어봐요");
           }
@@ -438,16 +487,18 @@
     }
 
     function stopSession() {
+      isManualStop = true;
       isSessionActive = false;
       isAiSpeaking = false;
       if (processor) { processor.disconnect(); processor = null; }
       if (micStream) { micStream.getTracks().forEach(t => t.stop()); micStream = null; }
-      if (ws) { ws.close(); ws = null; }
+      if (ws) { try { ws.close(); } catch (_) {} ws = null; }
       activeSources.forEach(s => { try { s.stop(); } catch (_) {} });
       activeSources = [];
-      if (audioCtx) { audioCtx.close(); audioCtx = null; }
+      if (audioCtx) { audioCtx.close().catch(() => {}); audioCtx = null; }
 
       document.getElementById("startBtn").style.display = "block";
+      document.getElementById("turnDoneBtn").style.display = "none";
       document.getElementById("stopBtn").style.display = "none";
       document.getElementById("setupBox").style.display = "flex";
       setVisualState("idle", "잠깐 쉬고 있어요", "다시 부르려면 시작 버튼을 눌러줘");
